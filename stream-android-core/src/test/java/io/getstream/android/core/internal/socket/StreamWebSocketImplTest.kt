@@ -143,6 +143,31 @@ class StreamWebSocketImplTest {
         assertTrue(res.exceptionOrNull() is IllegalStateException)
     }
 
+    @Test
+    fun `send text does not log the frame contents`() {
+        val okWs = mockk<WebSocket>(relaxed = true)
+        every { factory.create(any(), any()) } returns Result.success(okWs)
+        every { okWs.send(any<String>()) } returns true
+        val logged = mutableListOf<String>()
+        val recordingLogger =
+            object : StreamLogger {
+                override fun log(
+                    level: StreamLogger.LogLevel,
+                    throwable: Throwable?,
+                    message: () -> String,
+                ) {
+                    logged += message()
+                }
+            }
+
+        val impl = StreamWebSocketImpl(recordingLogger, factory, subs)
+        impl.open(mockk(relaxed = true))
+        impl.send("""{"token":"the-user-jwt"}""")
+
+        assertTrue(logged.isNotEmpty())
+        assertFalse(logged.any { it.contains("the-user-jwt") })
+    }
+
     // --- send(bytes) ---
 
     @Test

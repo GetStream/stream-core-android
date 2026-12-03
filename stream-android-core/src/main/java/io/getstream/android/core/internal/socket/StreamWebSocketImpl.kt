@@ -54,7 +54,8 @@ internal open class StreamWebSocketImpl<T : StreamWebSocketListener>(
     }
 
     override fun send(data: ByteArray): Result<ByteArray> = withSocket {
-        logger.v { "[send] Sending data: $data" }
+        // Only the size: an outgoing frame can be the auth request, which carries the user token.
+        logger.v { "[send] Sending data (${data.size} bytes)" }
         if (data.isNotEmpty()) {
             val result = socket.send(data.toByteString(0, data.size))
             if (!result) {
@@ -70,7 +71,8 @@ internal open class StreamWebSocketImpl<T : StreamWebSocketListener>(
     }
 
     override fun send(text: String): Result<String> = withSocket {
-        logger.v { "[send] Sending text: $text" }
+        // Only the length: an outgoing frame can be the auth request, which carries the user token.
+        logger.v { "[send] Sending text (${text.length} chars)" }
         if (text.isNotEmpty()) {
             val result = socket.send(text)
             if (!result) {
