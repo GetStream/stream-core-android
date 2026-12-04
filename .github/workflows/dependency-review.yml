@@ -18,3 +18,6 @@ jobs:
         with:
           show-openssf-scorecard: true
           warn-on-openssf-scorecard-level: 3
+          # Wait for the Gradle dependency graph of this pull request, which the Dependency Submission workflow uploads.
+          retry-on-snapshot-warnings: true
+          retry-on-snapshot-warnings-timeout: 600
