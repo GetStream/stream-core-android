@@ -388,6 +388,9 @@ internal fun createStreamClientInternal(
                 addInterceptor(StreamOkHttpInterceptors.clientInfo(socketConfig.clientInfoHeader))
                 addInterceptor(StreamOkHttpInterceptors.apiKey(socketConfig.apiKey))
                 addInterceptor(StreamOkHttpInterceptors.connectionId(connectionIdHolder))
+                // The error interceptor must wrap the auth interceptor: auth needs to see the raw
+                // token-error response to refresh and retry before it is turned into an exception.
+                addInterceptor(StreamOkHttpInterceptors.error(compositeSerialization))
                 addInterceptor(
                     StreamOkHttpInterceptors.auth(
                         socketConfig.authType,
@@ -395,7 +398,6 @@ internal fun createStreamClientInternal(
                         compositeSerialization,
                     )
                 )
-                addInterceptor(StreamOkHttpInterceptors.error(compositeSerialization))
             }
         }
         configuredInterceptors.forEach { httpBuilder.addInterceptor(it) }

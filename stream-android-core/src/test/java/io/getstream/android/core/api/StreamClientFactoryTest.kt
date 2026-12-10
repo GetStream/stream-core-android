@@ -30,6 +30,7 @@ import io.getstream.android.core.api.model.config.StreamClientSerializationConfi
 import io.getstream.android.core.api.model.config.StreamHttpConfig
 import io.getstream.android.core.api.model.config.StreamSocketConfig
 import io.getstream.android.core.api.model.connection.StreamConnectionState
+import io.getstream.android.core.api.model.exceptions.StreamEndpointException
 import io.getstream.android.core.api.model.value.StreamApiKey
 import io.getstream.android.core.api.model.value.StreamHttpClientInfoHeader
 import io.getstream.android.core.api.model.value.StreamToken
@@ -59,8 +60,13 @@ import io.getstream.android.core.internal.socket.StreamWebSocketImpl
 import io.getstream.android.core.internal.subscribe.StreamSubscriptionManagerImpl
 import io.getstream.android.core.testutil.assertFieldEquals
 import io.getstream.android.core.testutil.readPrivateField
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +74,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Test
 
 internal class StreamClientFactoryTest {
@@ -235,8 +244,8 @@ internal class StreamClientFactoryTest {
         assertTrue(interceptors[0] is StreamClientInfoInterceptor)
         assertTrue(interceptors[1] is StreamApiKeyInterceptor)
         assertTrue(interceptors[2] is StreamConnectionIdInterceptor)
-        assertTrue(interceptors[3] is StreamAuthInterceptor)
-        assertTrue(interceptors[4] is StreamEndpointErrorInterceptor)
+        assertTrue(interceptors[3] is StreamEndpointErrorInterceptor)
+        assertTrue(interceptors[4] is StreamAuthInterceptor)
         assertEquals(customInterceptor, interceptors[5])
 
         val clientInfoInterceptor = interceptors[0] as StreamClientInfoInterceptor
@@ -261,13 +270,87 @@ internal class StreamClientFactoryTest {
                 as StreamSocketSession<*>
         val jsonSerialization = session.readPrivateField("jsonSerialization")
 
-        val authInterceptor = interceptors[3] as StreamAuthInterceptor
+        val authInterceptor = interceptors[4] as StreamAuthInterceptor
         authInterceptor.assertFieldEquals("tokenManager", deps.tokenManager)
         authInterceptor.assertFieldEquals("authType", "jwt")
         assertEquals(jsonSerialization, authInterceptor.readPrivateField("jsonParser"))
 
-        val errorInterceptor = interceptors[4] as StreamEndpointErrorInterceptor
+        val errorInterceptor = interceptors[3] as StreamEndpointErrorInterceptor
         assertEquals(jsonSerialization, errorInterceptor.readPrivateField("jsonParser"))
+    }
+
+    @Test
+    fun `automatic interceptors refresh the token once and retry on a token error`() {
+        withAutomaticChain { server, http, deps ->
+            server.enqueue(MockResponse().setResponseCode(401).setBody(errorBody(code = 40)))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+            http.newCall(Request.Builder().url(server.url("/v1/ping")).build()).execute().use {
+                assertTrue(it.isSuccessful)
+            }
+
+            assertEquals("t1", server.takeRequest().getHeader("Authorization"))
+            assertEquals("t2", server.takeRequest().getHeader("Authorization"))
+            assertEquals(2, server.requestCount)
+            verify(exactly = 1) { deps.tokenManager.invalidate() }
+            coVerify(exactly = 1) { deps.tokenManager.refresh() }
+        }
+    }
+
+    @Test
+    fun `automatic interceptors surface a non-token error without refreshing`() {
+        withAutomaticChain { server, http, deps ->
+            server.enqueue(MockResponse().setResponseCode(400).setBody(errorBody(code = 4)))
+
+            val error =
+                assertFailsWith<StreamEndpointException> {
+                    http.newCall(Request.Builder().url(server.url("/v1/ping")).build()).execute()
+                }
+
+            assertEquals(4, error.apiError?.code)
+            assertEquals(1, server.requestCount)
+            verify(exactly = 0) { deps.tokenManager.invalidate() }
+            coVerify(exactly = 0) { deps.tokenManager.refresh() }
+        }
+    }
+
+    @Test
+    fun `automatic interceptors retry a token error only once`() {
+        withAutomaticChain { server, http, deps ->
+            server.enqueue(MockResponse().setResponseCode(401).setBody(errorBody(code = 40)))
+            server.enqueue(MockResponse().setResponseCode(401).setBody(errorBody(code = 40)))
+
+            val error =
+                assertFailsWith<StreamEndpointException> {
+                    http.newCall(Request.Builder().url(server.url("/v1/ping")).build()).execute()
+                }
+
+            assertEquals(40, error.apiError?.code)
+            assertEquals(2, server.requestCount)
+            coVerify(exactly = 1) { deps.tokenManager.refresh() }
+        }
+    }
+
+    private fun errorBody(code: Int): String =
+        """{"code":$code,"message":"error $code","StatusCode":400,"duration":"1ms"}"""
+
+    /** Builds the OkHttp client exactly as the [StreamClient] factory wires it. */
+    private fun withAutomaticChain(block: (MockWebServer, OkHttpClient, Dependencies) -> Unit) {
+        val builder = OkHttpClient.Builder()
+        val deps = createDependencies()
+        every { deps.connectionIdHolder.getConnectionId() } returns Result.success(null)
+        coEvery { deps.tokenManager.loadIfAbsent() } returns
+            Result.success(StreamToken.fromString("t1"))
+        every { deps.tokenManager.invalidate() } returns Result.success(Unit)
+        coEvery { deps.tokenManager.refresh() } returns Result.success(StreamToken.fromString("t2"))
+        buildClient(deps, StreamHttpConfig(httpBuilder = builder, automaticInterceptors = true))
+
+        val server = MockWebServer().apply { start() }
+        try {
+            block(server, builder.build(), deps)
+        } finally {
+            server.shutdown()
+        }
     }
 
     @Test

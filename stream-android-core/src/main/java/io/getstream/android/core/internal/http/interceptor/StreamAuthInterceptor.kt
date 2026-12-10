@@ -36,11 +36,14 @@ import okhttp3.Response
  *     - `Authorization: <token>`
  * 2. Executes the request.
  * 3. If the response is unsuccessful, it attempts to parse the body as [StreamEndpointErrorData].
- *     - If the error code is a token error (e.g., 401/403), it invalidates and refreshes the token
+ *     - If the error code is a token error (40, 41 or 42), it invalidates and refreshes the token
  *       and retries **once** with the new token.
- *     - Otherwise, it throws a [StreamEndpointException] carrying the parsed error (if available).
+ *     - Otherwise, it returns the failed response unchanged.
  *
  * Notes:
+ * - Must run inside [StreamEndpointErrorInterceptor] (added to the OkHttp builder after it), so it
+ *   sees the raw error response; the error interceptor then turns any remaining failure into a
+ *   [StreamEndpointException].
  * - OkHttp interceptors are synchronous; token loading/refresh uses [runBlocking] by design.
  * - Error body peeking is capped to avoid unbounded memory use.
  *
