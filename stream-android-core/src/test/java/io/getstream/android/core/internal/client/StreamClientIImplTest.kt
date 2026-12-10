@@ -728,6 +728,81 @@ class StreamClientIImplTest {
         }
 
     @Test
+    fun `reconnects when the socket drops before any recovery evaluation saw it connected`() =
+        runTest {
+            val lifecycleMonitor = TestLifecycleMonitor()
+            val networkMonitor = TestNetworkMonitor()
+            val monitor =
+                StreamNetworkAndLifeCycleMonitor(
+                    logger = TestLogger,
+                    lifecycleMonitor = lifecycleMonitor,
+                    networkMonitor = networkMonitor,
+                    mutableNetworkState = MutableStateFlow(StreamNetworkState.Unknown),
+                    mutableLifecycleState = MutableStateFlow(StreamLifecycleState.Unknown),
+                    subscriptionManager =
+                        StreamSubscriptionManager<StreamNetworkAndLifecycleMonitorListener>(
+                            TestLogger
+                        ),
+                )
+            val recoveryEvaluator =
+                StreamConnectionRecoveryEvaluatorImpl(TestLogger, ImmediateSingleFlightProcessor())
+
+            val connectedState = StreamConnectionState.Connected(mockk(relaxed = true), "conn-1")
+            val firstConnect = CompletableDeferred<Result<StreamConnectionState.Connected>>()
+            var socketListener: StreamClientListener? = null
+            coEvery { tokenManager.loadIfAbsent() } returns
+                Result.success(StreamToken.fromString("tok"))
+            every { socketSession.subscribe(any<StreamClientListener>(), any()) } answers
+                {
+                    socketListener = firstArg()
+                    Result.success(mockk(relaxed = true))
+                }
+            every { socketSession.disconnect() } returns Result.success(Unit)
+            every { connectionIdHolder.setConnectionId(any()) } returns Result.success("conn-1")
+            var connectCalls = 0
+            coEvery { socketSession.connect(any()) } coAnswers
+                {
+                    connectCalls++
+                    if (connectCalls == 1) {
+                        connFlow.update {
+                            StreamConnectionState.Connecting.Opening(user.id.rawValue)
+                        }
+                        firstConnect.await()
+                    } else {
+                        Result.success(connectedState)
+                    }
+                }
+
+            val client = createClient(this, monitor, recoveryEvaluator)
+
+            // The only network and lifecycle evaluation of the session happens while opening.
+            val connectJob = launch { client.connect() }
+            advanceUntilIdle()
+            lifecycleMonitor.emitForeground()
+            networkMonitor.emitConnected(StreamNetworkInfo.Snapshot())
+            advanceTimeBy(1000)
+            advanceUntilIdle()
+
+            firstConnect.complete(Result.success(connectedState))
+            connectJob.join()
+            advanceTimeBy(1000)
+            advanceUntilIdle()
+
+            // The socket fails before the network loss is evaluated, as on a real device.
+            val listener = socketListener ?: error("Socket listener not registered")
+            listener.onState(StreamConnectionState.Disconnected(RuntimeException("abort")))
+            networkMonitor.emitLost(permanent = false)
+            advanceTimeBy(1000)
+            advanceUntilIdle()
+
+            networkMonitor.emitConnected(StreamNetworkInfo.Snapshot())
+            advanceTimeBy(1000)
+            advanceUntilIdle()
+
+            coVerify(exactly = 2) { socketSession.connect(any()) }
+        }
+
+    @Test
     fun `recovery error notifies subscribers`() = runTest {
         var networkListener: StreamNetworkAndLifecycleMonitorListener? = null
         val networkMonitor = capturingNetworkMonitor { networkListener = it }
