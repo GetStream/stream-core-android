@@ -16,15 +16,18 @@
 
 package io.getstream.android.core.internal.model
 
-import com.squareup.moshi.Json
-import com.squareup.moshi.JsonClass
+import io.getstream.android.core.internal.serialization.kotlinx.StreamAnyMapSerializer
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
-@JsonClass(generateAdapter = true)
+@Serializable
 internal data class StreamConnectUserDetailsRequest(
-    @Json(name = "id") val id: String,
-    @Json(name = "image") val image: String? = null,
-    @Json(name = "invisible") val invisible: Boolean? = null,
-    @Json(name = "language") val language: String? = null,
-    @Json(name = "name") val name: String? = null,
-    @Json(name = "custom") val custom: Map<String, Any?>? = null,
+    @SerialName("id") val id: String,
+    @SerialName("image") val image: String? = null,
+    @SerialName("invisible") val invisible: Boolean? = null,
+    @SerialName("language") val language: String? = null,
+    @SerialName("name") val name: String? = null,
+    @Serializable(with = StreamAnyMapSerializer::class)
+    @SerialName("custom")
+    val custom: Map<String, Any?>? = null,
 )

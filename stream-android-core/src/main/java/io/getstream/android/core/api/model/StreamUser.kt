@@ -26,7 +26,9 @@ import io.getstream.android.core.api.model.value.StreamUserId
  * @property name The name of the user (optional).
  * @property imageURL The URL of the user's image (optional).
  * @property customData Custom data associated with the user, represented as a map (default empty
- *   map).
+ *   map). Values must be JSON-like: `null`, strings, booleans, finite numbers, enums (written by
+ *   name), dates (epoch millis), maps, collections, arrays or `@Serializable` classes. Other
+ *   objects fail to serialize and the connection fails.
  */
 @StreamInternalApi
 public data class StreamUser(

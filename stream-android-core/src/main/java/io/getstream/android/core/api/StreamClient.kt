@@ -51,9 +51,8 @@ import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
 import io.getstream.android.core.internal.client.StreamClientImpl
 import io.getstream.android.core.internal.observers.StreamNetworkAndLifeCycleMonitor
 import io.getstream.android.core.internal.serialization.StreamCompositeEventSerializationImpl
-import io.getstream.android.core.internal.serialization.StreamCompositeMoshiJsonSerialization
-import io.getstream.android.core.internal.serialization.StreamMoshiJsonSerializationImpl
-import io.getstream.android.core.internal.serialization.moshi.StreamCoreMoshiProvider
+import io.getstream.android.core.internal.serialization.StreamCompositeJsonSerialization
+import io.getstream.android.core.internal.serialization.StreamKotlinxJsonSerializationImpl
 import io.getstream.android.core.internal.socket.StreamSocketSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -377,9 +376,9 @@ internal fun createStreamClientInternal(
                 ),
         )
     val compositeSerialization =
-        StreamCompositeMoshiJsonSerialization(
+        StreamCompositeJsonSerialization(
             logProvider.taggedLogger("SCSerialization"),
-            StreamMoshiJsonSerializationImpl(StreamCoreMoshiProvider().builder {}.build()),
+            StreamKotlinxJsonSerializationImpl(customDataFallback = serializationConfig.json),
             serializationConfig.json,
         )
 

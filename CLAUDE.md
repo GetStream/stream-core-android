@@ -12,7 +12,7 @@ Stream Android Core is an **internal foundational library** that powers all of S
 - Three visibility levels: `@StreamPublishedApi` (stable, SDK-exposed), `@StreamInternalApi` (may change), `@StreamDelicateApi` (advanced/dangerous)
 - Result-based error handling throughout (`Result<T>`)
 - Thread-safe APIs with coroutine-based concurrency
-- Moshi for JSON serialization with KSP code generation
+- kotlinx.serialization for JSON (compiler plugin, no reflection)
 
 ## Build Commands
 
@@ -599,12 +599,11 @@ class StreamCompositeSerializationEvent<T>(
 
 **Deserialization Process** (lines 98-125):
 
-1. **Peek "type" field** (lines 127-156):
+1. **Peek "type" field**:
    ```kotlin
-   private fun peekType(raw: String): String? {
-       val reader = JsonReader.of(Buffer().writeUtf8(raw))
-       // Parse JSON, find "type" field, return value
-   }
+   internal fun peekType(raw: String): String? =
+       // Single-pass scan of the root object for a string "type", no tree built
+       StreamJsonTypeScanner(raw).rootType()
    ```
 
 2. **Route by type**:
@@ -921,7 +920,7 @@ override fun onClosed(code: Int, reason: String) {
 
 ### Serialization
 - **Composite serialization**: `stream-android-core/src/main/java/io/getstream/android/core/internal/serialization/StreamCompositeEventSerializationImpl.kt`
-- **Moshi implementation**: `stream-android-core/src/main/java/io/getstream/android/core/internal/serialization/StreamMoshiJsonSerializationImpl.kt`
+- **JSON implementation**: `stream-android-core/src/main/java/io/getstream/android/core/internal/serialization/StreamKotlinxJsonSerializationImpl.kt` (serializers in `internal/serialization/kotlinx/`)
 
 ### Tests
 - **Test directory**: `stream-android-core/src/test/java/io/getstream/android/core/`
@@ -929,7 +928,7 @@ override fun onClosed(code: Int, reason: String) {
 
 ## Configuration Files
 
-- **build.gradle.kts**: Uses explicit API mode, enables coroutines, KSP for Moshi codegen, JVM target 11
+- **build.gradle.kts**: Uses explicit API mode, enables coroutines, kotlinx.serialization plugin, JVM target 11
 - **detekt.yml**: `config/detekt/detekt.yml` - static analysis rules with auto-correct enabled
 - **lint.xml**: Root `lint.xml` - Android lint configuration (abort on error, warnings as errors)
 - **consumer-rules.pro**: ProGuard rules for library consumers
@@ -951,17 +950,17 @@ When adding new APIs, choose the appropriate annotation:
 - `@StreamInternalApi` - Internal infrastructure, may change without notice (most common for new features)
 - `@StreamDelicateApi` - Advanced APIs requiring careful use (e.g., direct socket access)
 
-### Moshi Code Generation
-Use `@JsonClass(generateAdapter = true)` for data classes:
+### kotlinx.serialization
+Annotate internal models with `@Serializable` and `@SerialName`; use `StreamDateSerializer` for `Date` and `StreamAnyMapSerializer` for `Map<String, Any?>`:
 ```kotlin
-@JsonClass(generateAdapter = true)
-data class MyEvent(
-    val type: String,
-    val data: String
+@Serializable
+internal data class MyEvent(
+    @SerialName("type") val type: String,
+    @SerialName("data") val data: String,
 )
 ```
 
-KSP generates adapters at compile time. Never write adapters manually unless dealing with polymorphism or custom serialization logic.
+Register new core models in `StreamKotlinxJsonSerializationImpl`. Public models are serialized through internal surrogates so kotlinx types stay out of the public API.
 
 ### Structured Logging
 Use lambda-based logging for performance:

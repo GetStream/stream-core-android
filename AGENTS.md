@@ -9,7 +9,7 @@ This project houses **Stream Android Core**, the shared runtime used by Stream C
 - Language: Kotlin (JVM target 11 inside Gradle; toolchain 17 for builds)
 - Android min/target/compile: see `io.getstream.core.Configuration`
 - Coroutines: kotlinx 1.8+
-- Networking: OkHttp, Retrofit, Moshi (codegen via KSP)
+- Networking: OkHttp, kotlinx.serialization
 - Build: Gradle Kotlin DSL, shared logic in `buildSrc/`
 - Static analysis: Spotless + ktfmt, Detekt, Kotlin explicit-api, Kover coverage
 - Tests: JUnit4, MockK, Robolectric, kotlinx-coroutines-test, MockWebServer

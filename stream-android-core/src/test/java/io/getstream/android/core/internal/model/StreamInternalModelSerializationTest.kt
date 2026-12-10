@@ -16,38 +16,39 @@
 
 package io.getstream.android.core.internal.model
 
-import com.squareup.moshi.JsonDataException
 import io.getstream.android.core.api.model.connection.StreamConnectedUser
 import io.getstream.android.core.internal.model.authentication.StreamWSAuthMessageRequest
 import io.getstream.android.core.internal.model.events.EVENT_TYPE_CONNECTION_OK
 import io.getstream.android.core.internal.model.events.StreamClientConnectedEvent
 import io.getstream.android.core.internal.model.events.StreamClientConnectionErrorEvent
 import io.getstream.android.core.internal.model.events.StreamHealthCheckEvent
-import io.getstream.android.core.internal.serialization.moshi.StreamCoreMoshiProvider
+import io.getstream.android.core.internal.serialization.kotlinx.StreamConnectedUserSerializer
+import io.getstream.android.core.internal.serialization.kotlinx.StreamCoreJson
 import java.util.Date
 import kotlin.test.assertEquals
+import kotlinx.serialization.SerializationException
 import org.junit.Test
 
 internal class StreamInternalModelSerializationTest {
 
-    private val moshi = StreamCoreMoshiProvider().builder {}.build()
+    private val json = StreamCoreJson
 
-    @Test(expected = JsonDataException::class)
+    @Test(expected = SerializationException::class)
     fun `StreamWSAuthMessageRequest missing required fields throws`() {
         // Given
-        val adapter = moshi.adapter(StreamWSAuthMessageRequest::class.java)
+        val serializer = StreamWSAuthMessageRequest.serializer()
         val invalidJson = "{\"products\":null,\"token\":null}"
 
         // When
-        adapter.fromJson(invalidJson)
+        json.decodeFromString(serializer, invalidJson)
 
         // Then expect exception
     }
 
-    @Test(expected = JsonDataException::class)
+    @Test(expected = SerializationException::class)
     fun `StreamClientConnectedEvent missing connectionId throws`() {
         // Given
-        val adapter = moshi.adapter(StreamClientConnectedEvent::class.java)
+        val serializer = StreamClientConnectedEvent.serializer()
         val user =
             StreamConnectedUser(
                 createdAt = Date(0),
@@ -59,19 +60,19 @@ internal class StreamInternalModelSerializationTest {
             )
         val jsonWithNullId =
             "{" +
-                "\"me\":${moshi.adapter(StreamConnectedUser::class.java).toJson(user)}," +
+                "\"me\":${json.encodeToString(StreamConnectedUserSerializer, user)}," +
                 "\"type\":\"${EVENT_TYPE_CONNECTION_OK}\"" +
                 "}"
 
         // When
-        adapter.fromJson(jsonWithNullId)
+        json.decodeFromString(serializer, jsonWithNullId)
 
         // Then expect exception
     }
 
     @Test
     fun `StreamWSAuthMessageRequest parses canonical json`() {
-        val adapter = moshi.adapter(StreamWSAuthMessageRequest::class.java)
+        val serializer = StreamWSAuthMessageRequest.serializer()
         val json =
             """
             {
@@ -89,7 +90,7 @@ internal class StreamInternalModelSerializationTest {
             """
                 .trimIndent()
 
-        val request = adapter.fromJson(json)!!
+        val request = this.json.decodeFromString(serializer, json)
 
         assertEquals(listOf("chat", "video"), request.products)
         assertEquals("jwt-123", request.token)
@@ -101,7 +102,7 @@ internal class StreamInternalModelSerializationTest {
 
     @Test
     fun `StreamClientConnectedEvent parses canonical json`() {
-        val adapter = moshi.adapter(StreamClientConnectedEvent::class.java)
+        val serializer = StreamClientConnectedEvent.serializer()
         val json =
             """
             {
@@ -126,7 +127,7 @@ internal class StreamInternalModelSerializationTest {
             """
                 .trimIndent()
 
-        val event = adapter.fromJson(json)!!
+        val event = this.json.decodeFromString(serializer, json)
 
         assertEquals("conn-xyz", event.connectionId)
         assertEquals("connection.ok", event.type)
@@ -137,7 +138,7 @@ internal class StreamInternalModelSerializationTest {
 
     @Test
     fun `StreamClientConnectionErrorEvent parses canonical json`() {
-        val adapter = moshi.adapter(StreamClientConnectionErrorEvent::class.java)
+        val serializer = StreamClientConnectionErrorEvent.serializer()
         val json =
             """
             {
@@ -158,7 +159,7 @@ internal class StreamInternalModelSerializationTest {
             """
                 .trimIndent()
 
-        val event = adapter.fromJson(json)!!
+        val event = this.json.decodeFromString(serializer, json)
 
         assertEquals("conn-bad", event.connectionId)
         assertEquals("connection.error", event.type)
@@ -168,7 +169,7 @@ internal class StreamInternalModelSerializationTest {
 
     @Test
     fun `StreamHealthCheckEvent parses canonical json`() {
-        val adapter = moshi.adapter(StreamHealthCheckEvent::class.java)
+        val serializer = StreamHealthCheckEvent.serializer()
         val json =
             """
             {
@@ -180,7 +181,7 @@ internal class StreamInternalModelSerializationTest {
             """
                 .trimIndent()
 
-        val event = adapter.fromJson(json)!!
+        val event = this.json.decodeFromString(serializer, json)
 
         assertEquals("conn-health", event.connectionId)
         assertEquals(mapOf("ping" to "pong"), event.custom)

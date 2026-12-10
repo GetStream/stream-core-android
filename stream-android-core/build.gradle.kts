@@ -19,7 +19,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.stream.android.library)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.ksp)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.arturbosch.detekt)
 }
 
@@ -74,15 +74,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.process)
 
     // Network
-    implementation(libs.moshi)
-    implementation(libs.moshi.kotlin)
-    implementation(libs.moshi.adapters)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
-    implementation(libs.okhttp.logging)
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.moshi)
-    implementation(libs.retrofit.scalars)
-    ksp(libs.moshi.codegen)
 
     // Robolectric for Android-ish tests on the JVM
     testImplementation(libs.robolectric)

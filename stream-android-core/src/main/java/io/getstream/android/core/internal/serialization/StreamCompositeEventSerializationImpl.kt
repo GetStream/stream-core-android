@@ -16,11 +16,9 @@
 
 package io.getstream.android.core.internal.serialization
 
-import com.squareup.moshi.JsonReader
 import io.getstream.android.core.api.model.event.StreamClientWsEvent
 import io.getstream.android.core.api.serialization.StreamEventSerialization
 import io.getstream.android.core.api.utils.runCatchingCancellable
-import okio.Buffer
 
 /**
  * Represents a composite event that can be either a [StreamClientWsEvent] or a product-specific
@@ -124,34 +122,122 @@ internal class StreamCompositeEventSerializationImpl<T>(
             }.getOrThrow()
         }
 
-    internal fun peekType(raw: String): String? {
-        val reader = JsonReader.of(Buffer().writeUtf8(raw))
-        reader.isLenient = true
-        return try {
-            if (reader.peek() != JsonReader.Token.BEGIN_OBJECT) {
-                return null
-            }
-            reader.beginObject()
-            var result: String? = null
-            while (reader.hasNext()) {
-                val name = reader.nextName()
-                if (name == "type" && reader.peek() == JsonReader.Token.STRING) {
-                    result = reader.nextString()
-                    // consume the rest to keep reader state valid
-                    while (reader.hasNext()) {
-                        reader.skipValue()
-                    }
-                    break
-                } else {
-                    reader.skipValue()
-                }
-            }
-            if (reader.peek() == JsonReader.Token.END_OBJECT) {
-                reader.endObject()
-            }
-            result
-        } catch (_: Throwable) {
+    /**
+     * Returns the string value of the root object's `"type"` key, or `null` when [raw] is not a
+     * JSON object, has no string `"type"` at the root, or is malformed. Scans without building a
+     * tree, since it runs for every socket frame.
+     */
+    internal fun peekType(raw: String): String? =
+        try {
+            StreamJsonTypeScanner(raw).rootType()
+        } catch (_: IllegalArgumentException) {
             null
         }
+}
+
+/** Single-pass scanner that reads the root `"type"` string of a JSON object. */
+private class StreamJsonTypeScanner(private val raw: String) {
+    private var pos = 0
+
+    fun rootType(): String? {
+        skipWhitespace()
+        if (next() != '{') return null
+        skipWhitespace()
+        if (peek() == '}') return null
+        var type: String? = null
+        while (true) {
+            skipWhitespace()
+            if (peek() != '"') return null
+            val name = readString()
+            skipWhitespace()
+            require(next() == ':')
+            skipWhitespace()
+            if (type == null && name == "type" && peek() == '"') {
+                type = readString()
+            } else {
+                skipValue()
+            }
+            skipWhitespace()
+            // Read the whole object, so a malformed frame yields null.
+            when (next()) {
+                ',' -> Unit
+                '}' -> return type
+                else -> return null
+            }
+        }
+    }
+
+    private fun peek(): Char {
+        require(pos < raw.length)
+        return raw[pos]
+    }
+
+    private fun next(): Char = peek().also { pos++ }
+
+    private fun skipWhitespace() {
+        while (pos < raw.length && raw[pos].isWhitespace()) pos++
+    }
+
+    private fun readString(): String {
+        require(next() == '"')
+        val out = StringBuilder()
+        while (true) {
+            when (val c = next()) {
+                '"' -> return out.toString()
+                '\\' ->
+                    when (val e = next()) {
+                        'n' -> out.append('\n')
+                        't' -> out.append('\t')
+                        'r' -> out.append('\r')
+                        'b' -> out.append('\b')
+                        'f' -> out.append('\u000C')
+                        'u' -> {
+                            require(pos + HEX_DIGITS <= raw.length)
+                            out.append(
+                                raw.substring(pos, pos + HEX_DIGITS).toInt(HEX_RADIX).toChar()
+                            )
+                            pos += HEX_DIGITS
+                        }
+                        else -> out.append(e)
+                    }
+                else -> out.append(c)
+            }
+        }
+    }
+
+    private fun skipValue() {
+        when (peek()) {
+            '"' -> readString()
+            '{',
+            '[' -> skipContainer()
+            else -> {
+                val start = pos
+                while (pos < raw.length && raw[pos] !in VALUE_END) pos++
+                require(pos > start)
+            }
+        }
+    }
+
+    private fun skipContainer() {
+        var depth = 0
+        do {
+            when (peek()) {
+                '"' -> {
+                    readString()
+                    continue
+                }
+                '{',
+                '[' -> depth++
+                '}',
+                ']' -> depth--
+            }
+            pos++
+        } while (depth > 0)
+    }
+
+    private companion object {
+        const val HEX_DIGITS = 4
+        const val HEX_RADIX = 16
+        val VALUE_END = charArrayOf(',', '}', ']', ' ', '\n', '\r', '\t')
     }
 }

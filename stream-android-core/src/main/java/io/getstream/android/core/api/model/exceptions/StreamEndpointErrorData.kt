@@ -16,8 +16,6 @@
 
 package io.getstream.android.core.api.model.exceptions
 
-import com.squareup.moshi.Json
-import com.squareup.moshi.JsonClass
 import io.getstream.android.core.annotations.StreamPublishedApi
 
 /**
@@ -40,14 +38,13 @@ import io.getstream.android.core.annotations.StreamPublishedApi
  *   Null if not provided.
  */
 @StreamPublishedApi
-@JsonClass(generateAdapter = true)
 public data class StreamEndpointErrorData(
-    @Json(name = "code") val code: Int,
-    @Json(name = "duration") val duration: String? = null,
-    @Json(name = "message") val message: String? = null,
-    @Json(name = "more_info") val moreInfo: String? = null,
-    @Json(name = "StatusCode") val statusCode: Int? = null,
-    @Json(name = "details") val details: List<Int>? = null,
-    @Json(name = "unrecoverable") val unrecoverable: Boolean? = null,
-    @Json(name = "exception_fields") val exceptionFields: Map<String, String>? = null,
+    val code: Int,
+    val duration: String? = null,
+    val message: String? = null,
+    val moreInfo: String? = null,
+    val statusCode: Int? = null,
+    val details: List<Int>? = null,
+    val unrecoverable: Boolean? = null,
+    val exceptionFields: Map<String, String>? = null,
 )

@@ -274,7 +274,7 @@ class StreamCompositeEventSerializationImplTest {
 
     @Test
     fun `deserialize - malformed json triggers peekType catch path and routes external`() {
-        // Missing closing brace -> JsonReader throws -> peekType catches -> returns null
+        // Missing closing brace -> peekType returns null
         val sut = newSut()
         val malformed = """{"type":"connection.ok" """ // intentionally invalid JSON
         every { externalSer.deserialize(malformed) } returns Result.success("OK")
@@ -310,5 +310,42 @@ class StreamCompositeEventSerializationImplTest {
         // verify calls went to the expected serializers exactly once each overall
         verify(exactly = 1) { internalSer.deserialize(json) }
         verify(exactly = 1) { externalSer.deserialize(json) }
+    }
+
+    @Test
+    fun `peekType reads the root type string`() {
+        val sut = newSut()
+
+        assertEquals("a.b", sut.peekType("""{"type":"a.b"}"""))
+        assertEquals("a.b", sut.peekType(""" { "x" : -1.5e3 , "type" : "a.b" , "y" : null } """))
+        assertEquals("a\"b", sut.peekType("""{"type":"a\"b"}"""))
+        assertEquals("é", sut.peekType("""{"type":"\u00e9"}"""))
+        assertEquals("s", sut.peekType("""{"type":1,"type":"s"}"""))
+        assertEquals("first", sut.peekType("""{"type":"first","type":"second"}"""))
+        assertEquals(
+            "x",
+            sut.peekType("""{"n":{"type":"nested","a":["}",{"b":"]"}]},"type":"x","z":[[]]}"""),
+        )
+    }
+
+    @Test
+    fun `peekType returns null without a root type string`() {
+        val sut = newSut()
+
+        listOf(
+                "",
+                "[]",
+                "\"type\"",
+                "{}",
+                """{"a":{"type":"nested"}}""",
+                """{"type":null}""",
+                """{"type":{"k":"v"}}""",
+                """{"type":"x",}""",
+                """{"type":"x" "a":1}""",
+                """{"type":"x","a":}""",
+                """{"type":"x","a":[1,2}""",
+                """{"type":"\u00zz"}""",
+            )
+            .forEach { assertNull(it, sut.peekType(it)) }
     }
 }

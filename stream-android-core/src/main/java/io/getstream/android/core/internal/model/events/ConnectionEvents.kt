@@ -14,14 +14,20 @@
  * limitations under the License.
  */
 
+@file:UseSerializers(StreamDateSerializer::class)
+
 package io.getstream.android.core.internal.model.events
 
-import com.squareup.moshi.Json
-import com.squareup.moshi.JsonClass
 import io.getstream.android.core.api.model.connection.StreamConnectedUser
 import io.getstream.android.core.api.model.event.StreamClientWsEvent
 import io.getstream.android.core.api.model.exceptions.StreamEndpointErrorData
+import io.getstream.android.core.internal.serialization.kotlinx.StreamConnectedUserSerializer
+import io.getstream.android.core.internal.serialization.kotlinx.StreamDateSerializer
+import io.getstream.android.core.internal.serialization.kotlinx.StreamEndpointErrorDataSerializer
 import java.util.Date
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 
 /**
  * Represents the "connection.error" event type.
@@ -46,11 +52,13 @@ internal const val EVENT_TYPE_CONNECTION_OK = "connection.ok"
  * @property me The own user response containing user details.
  * @property type The type of the event.
  */
-@JsonClass(generateAdapter = true)
+@Serializable
 internal data class StreamClientConnectedEvent(
-    @Json(name = "connection_id") val connectionId: String,
-    @Json(name = "me") val me: StreamConnectedUser,
-    @Json(name = "type") val type: String,
+    @SerialName("connection_id") val connectionId: String,
+    @Serializable(with = StreamConnectedUserSerializer::class)
+    @SerialName("me")
+    val me: StreamConnectedUser,
+    @SerialName("type") val type: String,
 ) : StreamClientWsEvent
 
 /**
@@ -63,10 +71,12 @@ internal data class StreamClientConnectedEvent(
  * @property error The API error details.
  * @property type The type of the event.
  */
-@JsonClass(generateAdapter = true)
+@Serializable
 internal data class StreamClientConnectionErrorEvent(
-    @Json(name = "connection_id") val connectionId: String,
-    @Json(name = "created_at") val createdAt: Date,
-    @Json(name = "error") val error: StreamEndpointErrorData,
-    @Json(name = "type") val type: String,
+    @SerialName("connection_id") val connectionId: String,
+    @SerialName("created_at") val createdAt: Date,
+    @Serializable(with = StreamEndpointErrorDataSerializer::class)
+    @SerialName("error")
+    val error: StreamEndpointErrorData,
+    @SerialName("type") val type: String,
 ) : StreamClientWsEvent

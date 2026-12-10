@@ -16,14 +16,14 @@
 
 package io.getstream.android.core.internal.model.authentication
 
-import com.squareup.moshi.Json
-import com.squareup.moshi.JsonClass
 import io.getstream.android.core.api.model.event.StreamClientWsEvent
 import io.getstream.android.core.internal.model.StreamConnectUserDetailsRequest
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
-@JsonClass(generateAdapter = true)
+@Serializable
 internal data class StreamWSAuthMessageRequest(
-    @Json(name = "products") val products: List<String>,
-    @Json(name = "token") val token: String,
-    @Json(name = "user_details") val userDetails: StreamConnectUserDetailsRequest,
+    @SerialName("products") val products: List<String>,
+    @SerialName("token") val token: String,
+    @SerialName("user_details") val userDetails: StreamConnectUserDetailsRequest,
 ) : StreamClientWsEvent
