@@ -335,15 +335,6 @@ public final class io/getstream/android/core/api/model/connection/StreamConnecte
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class io/getstream/android/core/api/model/connection/StreamConnectedUserJsonAdapter : com/squareup/moshi/JsonAdapter {
-	public fun <init> (Lcom/squareup/moshi/Moshi;)V
-	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/core/api/model/connection/StreamConnectedUser;
-	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
-	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/core/api/model/connection/StreamConnectedUser;)V
-	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
-	public fun toString ()Ljava/lang/String;
-}
-
 public abstract class io/getstream/android/core/api/model/connection/StreamConnectionState {
 }
 
@@ -716,15 +707,6 @@ public final class io/getstream/android/core/api/model/exceptions/StreamEndpoint
 	public final fun getStatusCode ()Ljava/lang/Integer;
 	public final fun getUnrecoverable ()Ljava/lang/Boolean;
 	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class io/getstream/android/core/api/model/exceptions/StreamEndpointErrorDataJsonAdapter : com/squareup/moshi/JsonAdapter {
-	public fun <init> (Lcom/squareup/moshi/Moshi;)V
-	public fun fromJson (Lcom/squareup/moshi/JsonReader;)Lio/getstream/android/core/api/model/exceptions/StreamEndpointErrorData;
-	public synthetic fun fromJson (Lcom/squareup/moshi/JsonReader;)Ljava/lang/Object;
-	public fun toJson (Lcom/squareup/moshi/JsonWriter;Lio/getstream/android/core/api/model/exceptions/StreamEndpointErrorData;)V
-	public synthetic fun toJson (Lcom/squareup/moshi/JsonWriter;Ljava/lang/Object;)V
 	public fun toString ()Ljava/lang/String;
 }
 

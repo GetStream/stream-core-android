@@ -14,29 +14,30 @@
  * limitations under the License.
  */
 
-package io.getstream.android.core.internal.serialization.moshi
+package io.getstream.android.core.internal.serialization.kotlinx
 
-import com.squareup.moshi.JsonDataException
 import io.getstream.android.core.api.model.connection.StreamConnectedUser
-import io.getstream.android.core.api.model.event.StreamClientWsEvent
 import io.getstream.android.core.internal.model.events.StreamClientConnectedEvent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.nullable
 import org.junit.Test
 
-internal class StreamCoreMoshiProviderDateParsingTest {
+internal class StreamDateSerializerTest {
 
-    private val moshi = StreamCoreMoshiProvider().builder {}.build()
+    private val json = StreamCoreJson
 
     @Test
     fun `connection ok with RFC3339 date strings parses`() {
         // Given: a connection.ok frame as sent by the video coordinator (captured from a real
         // handshake) — all date fields are RFC3339 strings, not epoch millis.
-        val adapter = moshi.adapter(StreamClientWsEvent::class.java)
         val raw =
             """
             {"type":"connection.ok","created_at":"2026-07-06T07:47:26.660610521Z",
@@ -53,7 +54,7 @@ internal class StreamCoreMoshiProviderDateParsingTest {
                 .trimIndent()
 
         // When
-        val event = adapter.fromJson(raw)
+        val event = json.decodeFromString(StreamClientWsEventSerializer, raw)
 
         // Then
         assertTrue(event is StreamClientConnectedEvent)
@@ -68,7 +69,6 @@ internal class StreamCoreMoshiProviderDateParsingTest {
     fun `connection ok with epoch nanos dates parses`() {
         // Given: a connection.ok frame as sent by the v2 gateway used by Feeds (captured from a
         // real handshake) — all date fields are epoch nanoseconds.
-        val adapter = moshi.adapter(StreamClientWsEvent::class.java)
         val raw =
             """
             {"type":"connection.ok","created_at":1790947725196662581,
@@ -80,7 +80,7 @@ internal class StreamCoreMoshiProviderDateParsingTest {
                 .trimIndent()
 
         // When
-        val event = adapter.fromJson(raw)
+        val event = json.decodeFromString(StreamClientWsEventSerializer, raw)
 
         // Then
         assertTrue(event is StreamClientConnectedEvent)
@@ -91,20 +91,24 @@ internal class StreamCoreMoshiProviderDateParsingTest {
 
     @Test
     fun `zero epoch nanos parses as the epoch`() {
-        // Given: the v2 gateway writes zero and pre-1970 times as 0.
-        val adapter = moshi.adapter(Date::class.java)
+        assertEquals(Date(0), json.decodeFromString(StreamDateSerializer, "0"))
+    }
 
-        // When
-        val date = adapter.fromJson("0")
-
-        // Then
-        assertEquals(Date(0), date)
+    @Test
+    fun `epoch nanos are truncated to millis`() {
+        assertEquals(
+            Date(1734567890123L),
+            json.decodeFromString(StreamDateSerializer, "1734567890123456789"),
+        )
+        assertEquals(
+            Date(123456789L),
+            json.decodeFromString(StreamDateSerializer, "123456789000000"),
+        )
     }
 
     @Test
     fun `dates serialize as epoch millis`() {
         // Given
-        val adapter = moshi.adapter(StreamConnectedUser::class.java)
         val user =
             StreamConnectedUser(
                 createdAt = Date(1000),
@@ -116,22 +120,91 @@ internal class StreamCoreMoshiProviderDateParsingTest {
             )
 
         // When
-        val json = adapter.toJson(user)
+        val encoded = json.encodeToString(StreamConnectedUserSerializer, user)
 
         // Then: outbound wire format is unchanged (millis, even though numeric reads are nanos).
-        assertTrue(json.contains("\"created_at\":1000"))
-        assertTrue(json.contains("\"updated_at\":2000"))
+        assertTrue(encoded.contains("\"created_at\":1000"))
+        assertTrue(encoded.contains("\"updated_at\":2000"))
+        assertEquals(
+            "1704000123456",
+            json.encodeToString(StreamDateSerializer, Date(1_704_000_123_456L)),
+        )
     }
 
-    @Test(expected = JsonDataException::class)
+    @Test
+    fun `nullable date reads and writes null`() {
+        val serializer = StreamDateSerializer.nullable
+        assertNull(json.decodeFromString(serializer, "null"))
+        assertEquals("null", json.encodeToString(serializer, null))
+    }
+
+    @Test
+    fun `RFC3339 variants parse`() {
+        val expected = Date(1734567890000L) // 2024-12-19T00:24:50Z
+        listOf(
+                "2024-12-19T00:24:50Z",
+                "2024-12-19T00:24:50.000Z",
+                "2024-12-19t00:24:50z",
+                "2024-12-19T00:24:50.000000000Z",
+                "2024-12-19T01:24:50+01:00",
+                "2024-12-19T01:24:50+0100",
+                "2024-12-19T01:24:50+01",
+                "2024-12-18T23:24:50-01:00",
+                "20241219T002450Z",
+            )
+            .forEach {
+                assertEquals(expected, json.decodeFromString(StreamDateSerializer, "\"$it\""), it)
+            }
+        assertEquals(
+            Date(1734567840000L),
+            json.decodeFromString(StreamDateSerializer, "\"2024-12-19T00:24Z\""),
+        )
+        assertEquals(
+            Date(1734566400000L),
+            json.decodeFromString(StreamDateSerializer, "\"2024-12-19\""),
+        )
+        assertEquals(
+            Date(1734567890123L),
+            json.decodeFromString(StreamDateSerializer, "\"2024-12-19T00:24:50.1239Z\""),
+        )
+        assertEquals(
+            Date(1734567890100L),
+            json.decodeFromString(StreamDateSerializer, "\"2024-12-19T00:24:50.1Z\""),
+        )
+        // A leap second reads as 59.
+        assertEquals(
+            Date(1734567899000L),
+            json.decodeFromString(StreamDateSerializer, "\"2024-12-19T00:24:60Z\""),
+        )
+    }
+
+    @Test
     fun `unsupported date token throws`() {
-        // Given
-        val adapter = moshi.adapter(Date::class.java)
+        assertFailsWith<SerializationException> {
+            json.decodeFromString(StreamDateSerializer, "true")
+        }
+        assertFailsWith<SerializationException> {
+            json.decodeFromString(StreamDateSerializer, "1.5")
+        }
+        assertFailsWith<SerializationException> {
+            json.decodeFromString(StreamDateSerializer, "{}")
+        }
+    }
 
-        // When
-        adapter.fromJson("true")
-
-        // Then expect exception
+    @Test
+    fun `malformed RFC3339 string throws`() {
+        listOf(
+                "",
+                "yesterday",
+                "2024-13-01T00:00:00Z",
+                "2024-12-19T00:24:50",
+                "2024-12-19 00:24:50Z",
+            )
+            .forEach {
+                assertFailsWith<SerializationException>(it) {
+                    json.decodeFromString(StreamDateSerializer, "\"$it\"")
+                }
+            }
     }
 
     private fun utcDate(isoMillisPrecision: String): Date =

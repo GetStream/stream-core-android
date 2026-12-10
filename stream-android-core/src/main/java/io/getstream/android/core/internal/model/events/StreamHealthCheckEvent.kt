@@ -14,19 +14,29 @@
  * limitations under the License.
  */
 
+@file:UseSerializers(StreamDateSerializer::class)
+
 package io.getstream.android.core.internal.model.events
 
-import com.squareup.moshi.Json
-import com.squareup.moshi.JsonClass
 import io.getstream.android.core.annotations.StreamPublishedApi
 import io.getstream.android.core.api.model.event.StreamClientWsEvent
+import io.getstream.android.core.internal.serialization.kotlinx.StreamAnyMapSerializer
+import io.getstream.android.core.internal.serialization.kotlinx.StreamDateSerializer
 import java.util.Date
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
+
+/** Represents the "health.check" event type. */
+internal const val EVENT_TYPE_HEALTH_CHECK = "health.check"
 
 @StreamPublishedApi
-@JsonClass(generateAdapter = true)
+@Serializable
 internal data class StreamHealthCheckEvent(
-    @Json(name = "connection_id") val connectionId: String,
-    @Json(name = "created_at") val createdAt: Date,
-    @Json(name = "custom") val custom: Map<String, Any?> = emptyMap(),
-    @Json(name = "type") val type: String,
+    @SerialName("connection_id") val connectionId: String,
+    @SerialName("created_at") val createdAt: Date,
+    @Serializable(with = StreamAnyMapSerializer::class)
+    @SerialName("custom")
+    val custom: Map<String, Any?> = emptyMap(),
+    @SerialName("type") val type: String,
 ) : StreamClientWsEvent

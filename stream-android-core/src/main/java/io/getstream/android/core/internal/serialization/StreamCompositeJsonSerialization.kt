@@ -20,7 +20,7 @@ import io.getstream.android.core.api.log.StreamLogger
 import io.getstream.android.core.api.model.exceptions.StreamClientException
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
 
-internal class StreamCompositeMoshiJsonSerialization(
+internal class StreamCompositeJsonSerialization(
     private val logger: StreamLogger,
     private val internal: StreamJsonSerialization,
     private val external: StreamJsonSerialization? = null,

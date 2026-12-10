@@ -25,7 +25,7 @@ import io.mockk.verify
 import org.junit.Assert.*
 import org.junit.Test
 
-class StreamCompositeMoshiJsonSerializationTest {
+class StreamCompositeJsonSerializationTest {
 
     data class Foo(val x: Int)
 
@@ -39,7 +39,7 @@ class StreamCompositeMoshiJsonSerializationTest {
 
         every { internal.toJson(any()) } returns Result.success("{\"x\":1}")
 
-        val composite = StreamCompositeMoshiJsonSerialization(logger, internal, external)
+        val composite = StreamCompositeJsonSerialization(logger, internal, external)
 
         val result = composite.toJson(Foo(1))
 
@@ -57,7 +57,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.toJson(any()) } returns Result.failure(RuntimeException("boom"))
         every { external.toJson(any()) } returns Result.success("{\"x\":2}")
 
-        val composite = StreamCompositeMoshiJsonSerialization(logger, internal, external)
+        val composite = StreamCompositeJsonSerialization(logger, internal, external)
 
         val result = composite.toJson(Foo(2))
 
@@ -76,12 +76,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.toJson(any()) } returns Result.failure(RuntimeException("fail"))
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
-                logger,
-                internal,
-                external,
-                setOf(Foo::class.java),
-            )
+            StreamCompositeJsonSerialization(logger, internal, external, setOf(Foo::class.java))
 
         val result = composite.toJson(Foo(3))
 
@@ -100,7 +95,7 @@ class StreamCompositeMoshiJsonSerializationTest {
             Result.failure(RuntimeException("fail"))
         every { external.fromJson(any(), Foo::class.java) } returns Result.success(Foo(42))
 
-        val composite = StreamCompositeMoshiJsonSerialization(logger, internal, external)
+        val composite = StreamCompositeJsonSerialization(logger, internal, external)
 
         val result = composite.fromJson("{}", Foo::class.java)
 
@@ -119,12 +114,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.toJson(any()) } returns Result.failure(RuntimeException("fail"))
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
-                logger,
-                internal,
-                external,
-                setOf(Bar::class.java),
-            )
+            StreamCompositeJsonSerialization(logger, internal, external, setOf(Bar::class.java))
 
         val result = composite.toJson(Bar(1))
 
@@ -142,12 +132,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.toJson(any()) } returns Result.success("{\"y\":5}")
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
-                logger,
-                internal,
-                external,
-                setOf(Bar::class.java),
-            )
+            StreamCompositeJsonSerialization(logger, internal, external, setOf(Bar::class.java))
 
         val result = composite.toJson(Bar(5))
 
@@ -166,12 +151,7 @@ class StreamCompositeMoshiJsonSerializationTest {
             Result.failure(RuntimeException("fail"))
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
-                logger,
-                internal,
-                external,
-                setOf(Bar::class.java),
-            )
+            StreamCompositeJsonSerialization(logger, internal, external, setOf(Bar::class.java))
 
         val result = composite.fromJson("{}", Bar::class.java)
 
@@ -189,12 +169,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.fromJson(any(), Bar::class.java) } returns Result.success(Bar(9))
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
-                logger,
-                internal,
-                external,
-                setOf(Bar::class.java),
-            )
+            StreamCompositeJsonSerialization(logger, internal, external, setOf(Bar::class.java))
 
         val result = composite.fromJson("{}", Bar::class.java)
 
@@ -212,7 +187,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.toJson(any()) } returns Result.success("""{"x":10}""")
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
+            StreamCompositeJsonSerialization(
                 logger = logger,
                 internal = internal,
                 external = null, // <— no external
@@ -233,7 +208,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.toJson(any()) } returns Result.failure(boom)
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
+            StreamCompositeJsonSerialization(
                 logger = logger,
                 internal = internal,
                 external = null, // <— no external
@@ -258,7 +233,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.fromJson(any(), Foo::class.java) } returns Result.success(Foo(42))
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
+            StreamCompositeJsonSerialization(
                 logger = logger,
                 internal = internal,
                 external = null, // <— no external
@@ -279,7 +254,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.fromJson(any(), Foo::class.java) } returns Result.failure(boom)
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
+            StreamCompositeJsonSerialization(
                 logger = logger,
                 internal = internal,
                 external = null, // <— no external
@@ -304,7 +279,7 @@ class StreamCompositeMoshiJsonSerializationTest {
         every { internal.fromJson(any(), Bar::class.java) } returns Result.failure(boom)
 
         val composite =
-            StreamCompositeMoshiJsonSerialization(
+            StreamCompositeJsonSerialization(
                 logger = logger,
                 internal = internal,
                 external = null, // <— no external
