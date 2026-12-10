@@ -71,6 +71,8 @@ internal class StreamClientImpl<T>(
     private var networkAndLifecycleMonitorHandle: StreamSubscription? = null
     private val recoveryDebouncer: StreamDebouncer<Pair<StreamNetworkState, StreamLifecycleState>> =
         StreamDebouncer(scope = scope, logger = logger, delayMs = 500L)
+    @Volatile
+    private var lastNetworkAndLifecycle: Pair<StreamNetworkState, StreamLifecycleState>? = null
     override val connectionState: StateFlow<StreamConnectionState>
         get() = mutableConnectionState.asStateFlow()
 
@@ -94,6 +96,9 @@ internal class StreamClientImpl<T>(
                         override fun onState(state: StreamConnectionState) {
                             logger.v { "[client#onState]: $state" }
                             mutableConnectionState.update(state)
+                            if (state is StreamConnectionState.Connected) {
+                                evaluateRecoveryOnConnected()
+                            }
                             subscriptionManager.forEach { it.onState(state) }
                         }
 
@@ -129,7 +134,9 @@ internal class StreamClientImpl<T>(
                             networkState: StreamNetworkState,
                             lifecycleState: StreamLifecycleState,
                         ) {
-                            recoveryDebouncer.submit(networkState to lifecycleState)
+                            val value = networkState to lifecycleState
+                            lastNetworkAndLifecycle = value
+                            recoveryDebouncer.submit(value)
                         }
                     }
                 networkAndLifecycleMonitorHandle =
@@ -146,6 +153,7 @@ internal class StreamClientImpl<T>(
                     onSuccess = { connected ->
                         logger.d { "Connected to socket: $connected" }
                         mutableConnectionState.update(connected)
+                        evaluateRecoveryOnConnected()
                         connectionIdHolder.setConnectionId(connected.connectionId).map {
                             connected.connectedUser
                         }
@@ -163,6 +171,7 @@ internal class StreamClientImpl<T>(
         singleFlight.run(disconnectKey) {
             logger.d { "Disconnecting from socket" }
             recoveryDebouncer.cancel()
+            lastNetworkAndLifecycle = null
             mutableConnectionState.update(StreamConnectionState.Disconnected())
             connectionIdHolder.clear()
             socketSession.disconnect()
@@ -202,6 +211,16 @@ internal class StreamClientImpl<T>(
                 socketSession.connect(data.copy(token = newToken.rawValue))
             }
         }
+    }
+
+    /**
+     * Runs the recovery evaluation again with the last network and lifecycle state once the socket
+     * is connected. Evaluations otherwise run only on network and lifecycle changes, so the
+     * evaluator might never see the connection established, and then never reconnect when the
+     * socket drops before any such change.
+     */
+    private fun evaluateRecoveryOnConnected() {
+        lastNetworkAndLifecycle?.let(recoveryDebouncer::submit)
     }
 
     private suspend fun recoveryEffect(recovery: Result<Recovery?>) {
