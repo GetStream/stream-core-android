@@ -22,12 +22,14 @@ import io.getstream.android.core.api.serialization.StreamJsonSerialization
 import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import okhttp3.Connection
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 
@@ -120,6 +122,48 @@ internal class StreamEndpointErrorInterceptorTest {
 
         assertEquals("Failed request: https://example.test/path", exception.message)
         assertEquals(failure, exception.cause)
+    }
+
+    @Test
+    fun `unsuccessful response is closed before throwing`() {
+        listOf(
+                Result.success(StreamEndpointErrorData(code = 4)),
+                Result.failure<StreamEndpointErrorData>(IOException("boom")),
+            )
+            .forEach { parsed ->
+                val body = ClosableBody("{\"code\":4}")
+                val response =
+                    Response.Builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(400)
+                        .message("Bad Request")
+                        .body(body)
+                        .build()
+                val interceptor = StreamEndpointErrorInterceptor(MockJsonSerialization(parsed))
+
+                assertFailsWith<StreamEndpointException> {
+                    interceptor.intercept(chainReturning(response))
+                }
+
+                assertTrue(body.closed)
+            }
+    }
+
+    private class ClosableBody(content: String) : ResponseBody() {
+        private val delegate = content.toResponseBody("application/json".toMediaType())
+        var closed = false
+
+        override fun contentType() = delegate.contentType()
+
+        override fun contentLength() = delegate.contentLength()
+
+        override fun source() = delegate.source()
+
+        override fun close() {
+            closed = true
+            delegate.close()
+        }
     }
 
     private class MockJsonSerialization(
