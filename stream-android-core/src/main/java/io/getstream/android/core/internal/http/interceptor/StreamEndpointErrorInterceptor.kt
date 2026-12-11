@@ -36,23 +36,24 @@ internal class StreamEndpointErrorInterceptor(private val jsonParser: StreamJson
         val response = chain.proceed(chain.request())
 
         if (!response.isSuccessful) {
-            // Try to parse a Stream API error from the response body
-            response
-                .toErrorData(jsonParser)
-                .fold(
-                    onSuccess = { apiError ->
-                        throw StreamEndpointException(
-                            "Failed request: ${chain.request().url}",
-                            apiError,
-                        )
-                    },
-                    onFailure = { error ->
-                        throw StreamEndpointException(
-                            message = "Failed request: ${chain.request().url}",
-                            cause = error,
-                        )
-                    },
-                )
+            // Try to parse a Stream API error from the response body. Parsing only peeks the body,
+            // so the response can be closed before throwing to release the connection.
+            val errorData = response.toErrorData(jsonParser)
+            response.close()
+            errorData.fold(
+                onSuccess = { apiError ->
+                    throw StreamEndpointException(
+                        "Failed request: ${chain.request().url}",
+                        apiError,
+                    )
+                },
+                onFailure = { error ->
+                    throw StreamEndpointException(
+                        message = "Failed request: ${chain.request().url}",
+                        cause = error,
+                    )
+                },
+            )
         }
         return response
     }
