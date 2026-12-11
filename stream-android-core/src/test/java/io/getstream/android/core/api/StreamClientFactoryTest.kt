@@ -65,18 +65,29 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Test
 
 internal class StreamClientFactoryTest {
@@ -328,6 +339,144 @@ internal class StreamClientFactoryTest {
             assertEquals(40, error.apiError?.code)
             assertEquals(2, server.requestCount)
             coVerify(exactly = 1) { deps.tokenManager.refresh() }
+        }
+    }
+
+    @Test
+    fun `automatic interceptors keep the token error code when refresh fails`() {
+        withAutomaticChain { server, http, deps ->
+            val failure = IllegalStateException("provider down")
+            coEvery { deps.tokenManager.refresh() } returns Result.failure(failure)
+            server.enqueue(MockResponse().setResponseCode(401).setBody(errorBody(code = 40)))
+
+            val error =
+                assertFailsWith<StreamEndpointException> {
+                    http.newCall(Request.Builder().url(server.url("/v1/ping")).build()).execute()
+                }
+
+            assertEquals(40, error.apiError?.code)
+            assertEquals(failure, error.cause)
+        }
+    }
+
+    @Test
+    fun `automatic interceptors refresh once for concurrent token errors`() {
+        val requests = 8
+        val allRejected = CountDownLatch(requests)
+        val answered = AtomicInteger()
+        withRealTokenManager { server, http, providerCalls ->
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse =
+                        if (request.getHeader("Authorization") == "t1") {
+                            // Answer once every request was sent with the expired token, one
+                            // after another and slower than a refresh, so most token errors
+                            // arrive after an earlier refresh already finished.
+                            allRejected.countDown()
+                            allRejected.await(5, TimeUnit.SECONDS)
+                            Thread.sleep(answered.getAndIncrement() * 150L)
+                            MockResponse().setResponseCode(401).setBody(errorBody(code = 40))
+                        } else {
+                            MockResponse().setResponseCode(200).setBody("{}")
+                        }
+                }
+            val pool = Executors.newFixedThreadPool(requests)
+            try {
+                val calls =
+                    List(requests) {
+                        pool.submit(
+                            Callable {
+                                http
+                                    .newCall(Request.Builder().url(server.url("/v1/ping")).build())
+                                    .execute()
+                                    .use { it.isSuccessful }
+                            }
+                        )
+                    }
+
+                assertTrue(calls.all { it.get(15, TimeUnit.SECONDS) })
+            } finally {
+                pool.shutdownNow()
+            }
+            assertEquals(1, providerCalls.get())
+        }
+    }
+
+    @Test
+    fun `automatic interceptors reuse a completed refresh for a late token error`() {
+        val lateSent = CountDownLatch(1)
+        val answerLate = CountDownLatch(1)
+        withRealTokenManager { server, http, providerCalls ->
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        if (request.getHeader("Authorization") != "t1") {
+                            return MockResponse().setResponseCode(200).setBody("{}")
+                        }
+                        if (request.path?.startsWith("/late") == true) {
+                            lateSent.countDown()
+                            answerLate.await(5, TimeUnit.SECONDS)
+                        }
+                        return MockResponse().setResponseCode(401).setBody(errorBody(code = 40))
+                    }
+                }
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                val late =
+                    pool.submit(
+                        Callable {
+                            http
+                                .newCall(Request.Builder().url(server.url("/late")).build())
+                                .execute()
+                                .use { it.isSuccessful }
+                        }
+                    )
+                assertTrue(lateSent.await(5, TimeUnit.SECONDS))
+
+                http.newCall(Request.Builder().url(server.url("/first")).build()).execute().use {
+                    assertTrue(it.isSuccessful)
+                }
+                assertEquals(1, providerCalls.get())
+
+                answerLate.countDown()
+                assertTrue(late.get(10, TimeUnit.SECONDS))
+            } finally {
+                pool.shutdownNow()
+            }
+            assertEquals(1, providerCalls.get())
+        }
+    }
+
+    /**
+     * Like [withAutomaticChain], with a real token manager holding the expired token `t1` and a
+     * provider that returns `t2` and counts its calls.
+     */
+    private fun withRealTokenManager(block: (MockWebServer, OkHttpClient, AtomicInteger) -> Unit) {
+        val providerCalls = AtomicInteger()
+        val provider =
+            object : StreamTokenProvider {
+                override suspend fun loadToken(userId: StreamUserId): StreamToken {
+                    providerCalls.incrementAndGet()
+                    delay(50)
+                    return StreamToken.fromString("t2")
+                }
+            }
+        val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val base = createDependencies()
+        val tokenManager =
+            StreamTokenManager(base.user.id, provider, StreamSingleFlightProcessor(refreshScope))
+        tokenManager.setToken(StreamToken.fromString("t1"))
+        val deps = base.copy(tokenManager = tokenManager)
+        every { deps.connectionIdHolder.getConnectionId() } returns Result.success(null)
+        val builder = OkHttpClient.Builder()
+        buildClient(deps, StreamHttpConfig(httpBuilder = builder, automaticInterceptors = true))
+
+        val server = MockWebServer().apply { start() }
+        try {
+            block(server, builder.build(), providerCalls)
+        } finally {
+            server.shutdown()
+            refreshScope.cancel()
         }
     }
 

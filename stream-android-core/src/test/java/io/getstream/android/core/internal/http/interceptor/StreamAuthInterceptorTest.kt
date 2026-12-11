@@ -18,6 +18,7 @@ package io.getstream.android.core.internal.http.interceptor
 
 import io.getstream.android.core.api.authentication.StreamTokenManager
 import io.getstream.android.core.api.model.exceptions.StreamEndpointErrorData
+import io.getstream.android.core.api.model.exceptions.StreamEndpointException
 import io.getstream.android.core.api.model.value.StreamToken
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
 import io.mockk.MockKAnnotations
@@ -112,7 +113,7 @@ class StreamAuthInterceptorTest {
         assertEquals("fresh", secondReq.getHeader("Authorization"))
         assertEquals("present", secondReq.getHeader("x-stream-retried-on-auth"))
 
-        coVerify(exactly = 1) { tokenManager.loadIfAbsent() }
+        coVerify(exactly = 2) { tokenManager.loadIfAbsent() }
         verify(exactly = 1) { tokenManager.invalidate() }
         coVerify(exactly = 1) { tokenManager.refresh() }
     }
@@ -147,7 +148,7 @@ class StreamAuthInterceptorTest {
         assertEquals("fresh", secondReq.getHeader("Authorization"))
         assertEquals("present", secondReq.getHeader("x-stream-retried-on-auth"))
 
-        coVerify(exactly = 1) { tokenManager.loadIfAbsent() }
+        coVerify(exactly = 2) { tokenManager.loadIfAbsent() }
         verify(exactly = 1) { tokenManager.invalidate() }
         coVerify(exactly = 1) { tokenManager.refresh() }
     }
@@ -182,9 +183,60 @@ class StreamAuthInterceptorTest {
         assertEquals("fresh", secondReq.getHeader("Authorization"))
         assertEquals("present", secondReq.getHeader("x-stream-retried-on-auth"))
 
-        coVerify(exactly = 1) { tokenManager.loadIfAbsent() }
+        coVerify(exactly = 2) { tokenManager.loadIfAbsent() }
         verify(exactly = 1) { tokenManager.invalidate() }
         coVerify(exactly = 1) { tokenManager.refresh() }
+    }
+
+    @Test
+    fun `token error reuses a token another request already refreshed`() {
+        coEvery { tokenManager.loadIfAbsent() } returnsMany
+            listOf(Result.success(streamToken("expired")), Result.success(streamToken("fresh")))
+        every { tokenManager.invalidate() } returns Result.success(Unit)
+        coEvery { tokenManager.refresh() } returns Result.success(streamToken("fresh"))
+        every { json.fromJson(any(), StreamEndpointErrorData::class.java) } returns
+            Result.success(tokenErrorData(40))
+
+        val client = client(StreamAuthInterceptor(tokenManager, json, authType = "jwt"))
+
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":40}"""))
+        server.enqueue(MockResponse().setResponseCode(200))
+
+        client.newCall(Request.Builder().url(server.url("/v1/protected")).build()).execute().use {
+            resp ->
+            assertTrue(resp.isSuccessful)
+        }
+
+        assertEquals(
+            "expired",
+            server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Authorization"),
+        )
+        assertEquals("fresh", server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Authorization"))
+        verify(exactly = 0) { tokenManager.invalidate() }
+        coVerify(exactly = 0) { tokenManager.refresh() }
+    }
+
+    @Test
+    fun `failed refresh keeps the token error code`() {
+        val failure = IllegalStateException("provider down")
+        coEvery { tokenManager.loadIfAbsent() } returns Result.success(streamToken("expired"))
+        every { tokenManager.invalidate() } returns Result.success(Unit)
+        coEvery { tokenManager.refresh() } returns Result.failure(failure)
+        every { json.fromJson(any(), StreamEndpointErrorData::class.java) } returns
+            Result.success(tokenErrorData(40))
+
+        val client = client(StreamAuthInterceptor(tokenManager, json, authType = "jwt"))
+
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":40}"""))
+
+        val error =
+            kotlin.test.assertFailsWith<StreamEndpointException> {
+                client.newCall(Request.Builder().url(server.url("/v1/protected")).build()).execute()
+            }
+
+        assertEquals(40, error.apiError?.code)
+        assertEquals(failure, error.cause)
+        assertEquals(1, server.requestCount)
     }
 
     @Test
