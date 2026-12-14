@@ -5,6 +5,16 @@ Guidance for AI coding agents (Copilot, Cursor, Aider, Claude, etc.) working in 
 ### Repository purpose
 This project houses **Stream Android Core**, the shared runtime used by Stream Chat, Video, and Feeds SDKs. It concentrates connection/session lifecycle, auth/token plumbing, job orchestration, retry/backoff logic, batching utilities, logging, and other cross-product primitives. Treat it as infrastructure: focus on correctness, binary compatibility, and low regression risk.
 
+### Public repository
+This repository is public. Every commit, and every pull request, even a closed one, can be read by anyone, and removing content once it was pushed needs GitHub Support. Never add details of Stream's private backend or internal tooling, in code, docs, scripts, agent instructions or skills:
+- database names, schemas, tables and columns;
+- service names, ports, topology and internal hostnames;
+- names, paths and layout of private repositories, and their binaries and flags;
+- internal environment variables, feature flags, test profiles and credentials;
+- logs, configs or command output from those systems.
+
+The public API, as the SDK uses it, is fine. Tooling and agent skills that need backend internals, such as running the backend locally, belong in a private repository. If a change needs such details, stop and ask instead of committing them.
+
 ### Tech & toolchain
 - Language: Kotlin (JVM target 11 inside Gradle; toolchain 17 for builds)
 - Android min/target/compile: see `io.getstream.core.Configuration`
@@ -65,6 +75,7 @@ Prefer running module-scoped tasks when iterating (`:stream-android-core:test`, 
 
 ## Security & configuration
 - Never hardcode API keys or tokens; samples rely on local `local.properties`/env vars.
+- Never commit details of Stream's private backend or internal tooling (see "Public repository").
 - Sanitise logs: token payloads, JWTs, or user IDs should not leak to release logs.
 - Be mindful of TLS/OkHttp settings—core is shared across products; changes ripple widely.
 
