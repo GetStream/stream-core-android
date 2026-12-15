@@ -337,7 +337,7 @@ class StreamCompositeJsonSerializationTest {
         every { external.toJson(any()) } returns Result.success("{}")
         val composite = StreamCompositeJsonSerialization(logger, internal, external)
 
-        composite.toJson(Foo(987654321))
+        composite.toJson(Foo(987_654_321))
 
         assertTrue(logger.messages.isNotEmpty())
         assertFalse(logger.messages.any { it.contains("987654321") })

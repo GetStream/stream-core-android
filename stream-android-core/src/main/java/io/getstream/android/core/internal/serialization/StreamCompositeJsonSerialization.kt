@@ -54,12 +54,13 @@ internal class StreamCompositeJsonSerialization(
             .fromJson(raw, clazz)
             .recover {
                 // No payload and no exception message: parser messages quote the input.
+                val cause = it.javaClass.simpleName
                 logger.v {
-                    "Failed to deserialize ${clazz.simpleName} (${raw.length} chars) using internal serializer, trying external. ${it.javaClass.simpleName}"
+                    "Failed to deserialize ${clazz.simpleName} (${raw.length} chars) using internal serializer, trying external. $cause"
                 }
                 if (internalOnly.contains(clazz)) {
                     logger.v {
-                        "Failed to deserialize ${clazz.simpleName} (${raw.length} chars) using internal (only) serializer. ${it.javaClass.simpleName}"
+                        "Failed to deserialize ${clazz.simpleName} (${raw.length} chars) using internal (only) serializer. $cause"
                     }
                     throw it
                 } else {
