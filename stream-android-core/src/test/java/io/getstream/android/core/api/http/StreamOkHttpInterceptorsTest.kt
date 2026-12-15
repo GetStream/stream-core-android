@@ -22,6 +22,7 @@ import io.getstream.android.core.annotations.StreamInternalApi
 import io.getstream.android.core.api.authentication.StreamTokenManager
 import io.getstream.android.core.api.model.value.StreamApiKey
 import io.getstream.android.core.api.model.value.StreamHttpClientInfoHeader
+import io.getstream.android.core.api.model.value.StreamHttpUrl
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
 import io.getstream.android.core.api.socket.StreamConnectionIdHolder
 import io.getstream.android.core.internal.http.interceptor.StreamApiKeyInterceptor
@@ -33,7 +34,10 @@ import io.getstream.android.core.testutil.assertFieldEquals
 import io.getstream.android.core.testutil.readPrivateField
 import io.mockk.mockk
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Test
 
 internal class StreamOkHttpInterceptorsTest {
@@ -122,5 +126,99 @@ internal class StreamOkHttpInterceptorsTest {
         // Then
         assertTrue(interceptor is StreamEndpointErrorInterceptor)
         interceptor.assertFieldEquals("jsonParser", jsonParser)
+    }
+
+    @Test
+    fun `auth factory with base url scopes the interceptor`() {
+        // When
+        val interceptor =
+            StreamOkHttpInterceptors.auth(
+                "jwt",
+                mockk<StreamTokenManager>(relaxed = true),
+                mockk<StreamJsonSerialization>(relaxed = true),
+                StreamHttpUrl(BASE_URL),
+            )
+
+        // Then
+        assertTrue(interceptor is StreamAuthInterceptor)
+        assertEquals(BASE_URL.toHttpUrl(), interceptor.readPrivateField("baseUrl"))
+    }
+
+    @Test
+    fun `connectionId factory with base url scopes the interceptor`() {
+        // When
+        val interceptor =
+            StreamOkHttpInterceptors.connectionId(
+                mockk<StreamConnectionIdHolder>(relaxed = true),
+                StreamHttpUrl(BASE_URL),
+            )
+
+        // Then
+        assertTrue(interceptor is StreamConnectionIdInterceptor)
+        assertEquals(BASE_URL.toHttpUrl(), interceptor.readPrivateField("baseUrl"))
+    }
+
+    @Test
+    fun `apiKey factory with base url scopes the interceptor`() {
+        // When
+        val interceptor =
+            StreamOkHttpInterceptors.apiKey(
+                StreamApiKey.fromString("key123"),
+                StreamHttpUrl(BASE_URL),
+            )
+
+        // Then
+        assertTrue(interceptor is StreamApiKeyInterceptor)
+        assertEquals(BASE_URL.toHttpUrl(), interceptor.readPrivateField("baseUrl"))
+    }
+
+    @Test
+    fun `factories with a null base url leave the interceptors unscoped`() {
+        // When
+        val auth =
+            StreamOkHttpInterceptors.auth(
+                "jwt",
+                mockk<StreamTokenManager>(relaxed = true),
+                mockk<StreamJsonSerialization>(relaxed = true),
+                null,
+            )
+        val connectionId =
+            StreamOkHttpInterceptors.connectionId(
+                mockk<StreamConnectionIdHolder>(relaxed = true),
+                null,
+            )
+        val apiKey = StreamOkHttpInterceptors.apiKey(StreamApiKey.fromString("key123"), null)
+
+        // Then
+        assertNull(auth.readPrivateField("baseUrl"))
+        assertNull(connectionId.readPrivateField("baseUrl"))
+        assertNull(apiKey.readPrivateField("baseUrl"))
+    }
+
+    @Test
+    fun `factories reject an invalid base url`() {
+        val invalid = StreamHttpUrl("not a url")
+
+        assertFailsWith<IllegalArgumentException> {
+            StreamOkHttpInterceptors.auth(
+                "jwt",
+                mockk<StreamTokenManager>(relaxed = true),
+                mockk<StreamJsonSerialization>(relaxed = true),
+                invalid,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            StreamOkHttpInterceptors.connectionId(
+                mockk<StreamConnectionIdHolder>(relaxed = true),
+                invalid,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            StreamOkHttpInterceptors.apiKey(StreamApiKey.fromString("key123"), invalid)
+        }
+    }
+
+    private companion object {
+        const val BASE_URL = "https://chat.stream-io-api.com/"
     }
 }
