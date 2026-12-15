@@ -26,4 +26,7 @@ internal data class StreamWSAuthMessageRequest(
     @SerialName("products") val products: List<String>,
     @SerialName("token") val token: String,
     @SerialName("user_details") val userDetails: StreamConnectUserDetailsRequest,
-) : StreamClientWsEvent
+) : StreamClientWsEvent {
+    override fun toString(): String =
+        "StreamWSAuthMessageRequest(products=$products, token=<redacted>, userId=${userDetails.id})"
+}
