@@ -48,7 +48,7 @@ import okhttp3.Response
  *   sees the raw error response; the error interceptor then turns any remaining failure into a
  *   [StreamEndpointException].
  * - OkHttp interceptors are synchronous; token loading/refresh uses [runBlocking] by design.
- * - Error body peeking is capped to avoid unbounded memory use.
+ * - Error body peeking is capped (see [toErrorData]) to avoid unbounded memory use.
  *
  * @param tokenManager Provides, invalidates, and refreshes tokens.
  * @param jsonParser JSON parser used to decode error payloads when requests fail.
@@ -65,7 +65,6 @@ internal class StreamAuthInterceptor(
 
         // never sent, only used internally
         const val HEADER_RETRIED_ON_AUTH = "x-stream-retried-on-auth"
-        const val PEEK_ERROR_BYTES_MAX = 1_000_000L // 1 MB
     }
 
     private val refreshLock = Any()
