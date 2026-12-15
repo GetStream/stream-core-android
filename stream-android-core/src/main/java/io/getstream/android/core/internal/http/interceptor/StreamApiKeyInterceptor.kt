@@ -18,7 +18,6 @@ package io.getstream.android.core.internal.http.interceptor
 
 import io.getstream.android.core.api.model.exceptions.StreamEndpointException
 import io.getstream.android.core.api.model.value.StreamApiKey
-import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Response
 
@@ -33,11 +32,7 @@ import okhttp3.Response
  * - Using a query parameter exposes the key in logs and caches. If you prefer not to, consider
  *   adding it as a header instead (e.g. "X-Stream-Api-Key").
  */
-internal class StreamApiKeyInterceptor(
-    private val apiKey: StreamApiKey,
-    /** When set, only requests to this origin get the API key; others pass through untouched. */
-    private val baseUrl: HttpUrl? = null,
-) : Interceptor {
+internal class StreamApiKeyInterceptor(private val apiKey: StreamApiKey) : Interceptor {
     private companion object {
         private const val API_KEY_PARAM = "api_key"
     }
@@ -45,10 +40,6 @@ internal class StreamApiKeyInterceptor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val url = request.url
-
-        if (!url.isInScopeOf(baseUrl)) {
-            return chain.proceed(request)
-        }
 
         if (apiKey.rawValue.isBlank()) {
             // StreamApiKey is self enforced via the fromString, but still we are defensive here

@@ -17,7 +17,6 @@
 package io.getstream.android.core.internal.http.interceptor
 
 import io.getstream.android.core.api.socket.StreamConnectionIdHolder
-import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -33,11 +32,7 @@ import okhttp3.Response
  * @see [StreamConnectionIdHolder]
  */
 internal class StreamConnectionIdInterceptor(
-    private val connectionIdHolder: StreamConnectionIdHolder,
-    /**
-     * When set, only requests to this origin get the connection ID; others pass through untouched.
-     */
-    private val baseUrl: HttpUrl? = null,
+    private val connectionIdHolder: StreamConnectionIdHolder
 ) : Interceptor {
     private companion object {
         private const val QUERY_PARAM_CONNECTION_ID = "connection_id"
@@ -45,10 +40,6 @@ internal class StreamConnectionIdInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (!request.url.isInScopeOf(baseUrl)) {
-            return chain.proceed(request)
-        }
-
         val id = connectionIdHolder.getConnectionId().getOrNull()
         val trimmedId = id?.trim()
 

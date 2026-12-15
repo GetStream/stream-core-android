@@ -74,14 +74,12 @@ public final class io/getstream/android/core/api/filter/FiltersKt {
 
 public final class io/getstream/android/core/api/http/StreamOkHttpInterceptors {
 	public static final field INSTANCE Lio/getstream/android/core/api/http/StreamOkHttpInterceptors;
-	public final fun apiKey-9IhPRxw (Ljava/lang/String;Ljava/lang/String;)Lokhttp3/Interceptor;
 	public final fun apiKey-Bi9udP4 (Ljava/lang/String;)Lokhttp3/Interceptor;
 	public final fun auth (Ljava/lang/String;Lio/getstream/android/core/api/authentication/StreamTokenManager;Lio/getstream/android/core/api/serialization/StreamJsonSerialization;)Lokhttp3/Interceptor;
-	public final fun auth-Jz5lnDk (Ljava/lang/String;Lio/getstream/android/core/api/authentication/StreamTokenManager;Lio/getstream/android/core/api/serialization/StreamJsonSerialization;Ljava/lang/String;)Lokhttp3/Interceptor;
 	public final fun clientInfo-bEsU0uI (Ljava/lang/String;)Lokhttp3/Interceptor;
 	public final fun connectionId (Lio/getstream/android/core/api/socket/StreamConnectionIdHolder;)Lokhttp3/Interceptor;
-	public final fun connectionId--ewOB0I (Lio/getstream/android/core/api/socket/StreamConnectionIdHolder;Ljava/lang/String;)Lokhttp3/Interceptor;
 	public final fun error (Lio/getstream/android/core/api/serialization/StreamJsonSerialization;)Lokhttp3/Interceptor;
+	public final fun scoped-mAcN-3Y (Lokhttp3/Interceptor;Ljava/lang/String;Lio/getstream/android/core/api/log/StreamLogger;)Lokhttp3/Interceptor;
 }
 
 public abstract interface class io/getstream/android/core/api/log/StreamLogger {
@@ -239,19 +237,19 @@ public final class io/getstream/android/core/api/model/config/StreamComponentPro
 }
 
 public final class io/getstream/android/core/api/model/config/StreamHttpConfig {
+	public synthetic fun <init> (Lokhttp3/OkHttpClient$Builder;Ljava/lang/String;ZLjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lokhttp3/OkHttpClient$Builder;Ljava/lang/String;ZLjava/util/Set;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lokhttp3/OkHttpClient$Builder;ZLjava/util/Set;)V
 	public synthetic fun <init> (Lokhttp3/OkHttpClient$Builder;ZLjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lokhttp3/OkHttpClient$Builder;ZLjava/util/Set;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lokhttp3/OkHttpClient$Builder;ZLjava/util/Set;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lokhttp3/OkHttpClient$Builder;
 	public final fun component2 ()Z
 	public final fun component3 ()Ljava/util/Set;
-	public final fun component4-aoOyjfc ()Ljava/lang/String;
-	public final fun copy-VVSN54w (Lokhttp3/OkHttpClient$Builder;ZLjava/util/Set;Ljava/lang/String;)Lio/getstream/android/core/api/model/config/StreamHttpConfig;
-	public static synthetic fun copy-VVSN54w$default (Lio/getstream/android/core/api/model/config/StreamHttpConfig;Lokhttp3/OkHttpClient$Builder;ZLjava/util/Set;Ljava/lang/String;ILjava/lang/Object;)Lio/getstream/android/core/api/model/config/StreamHttpConfig;
+	public final fun component4-Odb09sQ ()Ljava/lang/String;
+	public final fun copy (Lokhttp3/OkHttpClient$Builder;ZLjava/util/Set;)Lio/getstream/android/core/api/model/config/StreamHttpConfig;
+	public static synthetic fun copy$default (Lio/getstream/android/core/api/model/config/StreamHttpConfig;Lokhttp3/OkHttpClient$Builder;ZLjava/util/Set;ILjava/lang/Object;)Lio/getstream/android/core/api/model/config/StreamHttpConfig;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAutomaticInterceptors ()Z
-	public final fun getBaseUrl-aoOyjfc ()Ljava/lang/String;
+	public final fun getBaseUrl-Odb09sQ ()Ljava/lang/String;
 	public final fun getConfiguredInterceptors ()Ljava/util/Set;
 	public final fun getHttpBuilder ()Lokhttp3/OkHttpClient$Builder;
 	public fun hashCode ()I

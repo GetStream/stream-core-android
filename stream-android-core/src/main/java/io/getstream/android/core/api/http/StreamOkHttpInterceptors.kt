@@ -18,6 +18,7 @@ package io.getstream.android.core.api.http
 
 import io.getstream.android.core.annotations.StreamInternalApi
 import io.getstream.android.core.api.authentication.StreamTokenManager
+import io.getstream.android.core.api.log.StreamLogger
 import io.getstream.android.core.api.model.value.StreamApiKey
 import io.getstream.android.core.api.model.value.StreamHttpClientInfoHeader
 import io.getstream.android.core.api.model.value.StreamHttpUrl
@@ -28,6 +29,8 @@ import io.getstream.android.core.internal.http.interceptor.StreamAuthInterceptor
 import io.getstream.android.core.internal.http.interceptor.StreamClientInfoInterceptor
 import io.getstream.android.core.internal.http.interceptor.StreamConnectionIdInterceptor
 import io.getstream.android.core.internal.http.interceptor.StreamEndpointErrorInterceptor
+import io.getstream.android.core.internal.http.interceptor.StreamRequestScope
+import io.getstream.android.core.internal.http.interceptor.scopedTo
 import io.getstream.android.core.internal.http.interceptor.toScopeUrl
 import okhttp3.Interceptor
 
@@ -55,28 +58,6 @@ public object StreamOkHttpInterceptors {
     ): Interceptor = StreamAuthInterceptor(tokenManager, jsonParser, authType)
 
     /**
-     * Creates an OkHttp interceptor that adds authentication headers and retries on token errors,
-     * limited to requests for [baseUrl].
-     *
-     * Requests to any other scheme, host or port pass through untouched (no headers, no token load,
-     * no retry), so the user token is not sent to other hosts served by the same HTTP client.
-     *
-     * @param authType The value set on the `stream-auth-type` header (e.g., "jwt").
-     * @param tokenManager Provides, invalidates, and refreshes tokens.
-     * @param jsonParser JSON parser used to decode error payloads when requests fail.
-     * @param baseUrl The base URL of the Stream HTTP API, or `null` to act on every request.
-     * @return An OkHttp interceptor.
-     * @throws IllegalArgumentException If [baseUrl] is not a valid `http` or `https` URL.
-     */
-    public fun auth(
-        authType: String,
-        tokenManager: StreamTokenManager,
-        jsonParser: StreamJsonSerialization,
-        baseUrl: StreamHttpUrl?,
-    ): Interceptor =
-        StreamAuthInterceptor(tokenManager, jsonParser, authType, baseUrl?.toScopeUrl())
-
-    /**
      * Creates an OkHttp interceptor that adds a `connection_id` query parameter to the request URL.
      *
      * @param connectionIdHolder The holder that provides the connection ID.
@@ -84,23 +65,6 @@ public object StreamOkHttpInterceptors {
      */
     public fun connectionId(connectionIdHolder: StreamConnectionIdHolder): Interceptor =
         StreamConnectionIdInterceptor(connectionIdHolder)
-
-    /**
-     * Creates an OkHttp interceptor that adds a `connection_id` query parameter to the request URL,
-     * limited to requests for [baseUrl].
-     *
-     * Requests to any other scheme, host or port pass through untouched, so the connection ID is
-     * not sent to other hosts served by the same HTTP client.
-     *
-     * @param connectionIdHolder The holder that provides the connection ID.
-     * @param baseUrl The base URL of the Stream HTTP API, or `null` to act on every request.
-     * @return An OkHttp interceptor.
-     * @throws IllegalArgumentException If [baseUrl] is not a valid `http` or `https` URL.
-     */
-    public fun connectionId(
-        connectionIdHolder: StreamConnectionIdHolder,
-        baseUrl: StreamHttpUrl?,
-    ): Interceptor = StreamConnectionIdInterceptor(connectionIdHolder, baseUrl?.toScopeUrl())
 
     /**
      * Creates an OkHttp interceptor that adds the client info header to the request.
@@ -121,21 +85,6 @@ public object StreamOkHttpInterceptors {
     public fun apiKey(apiKey: StreamApiKey): Interceptor = StreamApiKeyInterceptor(apiKey)
 
     /**
-     * Creates an OkHttp interceptor that adds the Stream API key to the request as a query
-     * parameter, limited to requests for [baseUrl].
-     *
-     * Requests to any other scheme, host or port pass through untouched, so the API key is not sent
-     * to other hosts served by the same HTTP client.
-     *
-     * @param apiKey The API key to add.
-     * @param baseUrl The base URL of the Stream HTTP API, or `null` to act on every request.
-     * @return An OkHttp interceptor.
-     * @throws IllegalArgumentException If [baseUrl] is not a valid `http` or `https` URL.
-     */
-    public fun apiKey(apiKey: StreamApiKey, baseUrl: StreamHttpUrl?): Interceptor =
-        StreamApiKeyInterceptor(apiKey, baseUrl?.toScopeUrl())
-
-    /**
      * Creates an OkHttp interceptor that parses and throws
      * [io.getstream.android.core.api.model.exceptions.StreamEndpointException] for error responses.
      *
@@ -144,4 +93,24 @@ public object StreamOkHttpInterceptors {
      */
     public fun error(jsonParser: StreamJsonSerialization): Interceptor =
         StreamEndpointErrorInterceptor(jsonParser)
+
+    /**
+     * Limits an interceptor to requests for [baseUrl].
+     *
+     * Requests to any other scheme, host or port pass through untouched and never reach
+     * [interceptor], so what it attaches (token, API key, connection ID, client details) is not
+     * sent to other hosts served by the same HTTP client. The first skip of each distinct origin is
+     * logged as a warning.
+     *
+     * @param interceptor The interceptor to scope.
+     * @param baseUrl The base URL of the Stream HTTP API.
+     * @param logger Receives the warning for a skipped origin.
+     * @return An OkHttp interceptor.
+     * @throws IllegalArgumentException If [baseUrl] is not a valid `http` or `https` URL.
+     */
+    public fun scoped(
+        interceptor: Interceptor,
+        baseUrl: StreamHttpUrl,
+        logger: StreamLogger,
+    ): Interceptor = interceptor.scopedTo(StreamRequestScope(baseUrl.toScopeUrl(), logger))
 }

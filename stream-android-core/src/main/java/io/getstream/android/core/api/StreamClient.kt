@@ -49,6 +49,8 @@ import io.getstream.android.core.api.socket.monitor.StreamHealthMonitor
 import io.getstream.android.core.api.subscribe.StreamObservable
 import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
 import io.getstream.android.core.internal.client.StreamClientImpl
+import io.getstream.android.core.internal.http.interceptor.StreamRequestScope
+import io.getstream.android.core.internal.http.interceptor.scopedTo
 import io.getstream.android.core.internal.http.interceptor.toScopeUrl
 import io.getstream.android.core.internal.observers.StreamNetworkAndLifeCycleMonitor
 import io.getstream.android.core.internal.serialization.StreamCompositeEventSerializationImpl
@@ -331,6 +333,9 @@ internal fun createStreamClientInternal(
     lifecycleMonitor: StreamLifecycleMonitor? = null,
     connectionRecoveryEvaluator: StreamConnectionRecoveryEvaluator? = null,
 ): StreamClient {
+    // Parsed before anything is created, so a rejected base URL leaves nothing behind.
+    val scopeUrl = httpConfig?.baseUrl?.toScopeUrl()
+
     val resolvedNetworkMonitor =
         networkMonitor
             ?: StreamNetworkMonitor(
@@ -387,25 +392,33 @@ internal fun createStreamClientInternal(
         )
 
     httpConfig?.apply {
-        // Reject a malformed base URL up front, even when it ends up unused.
-        val baseUrl = credentialScope
-        baseUrl?.toScopeUrl()
         if (automaticInterceptors) {
+            // With a base URL, the automatic interceptors only act on requests to its origin.
+            val requestScope =
+                scopeUrl?.let { StreamRequestScope(it, logProvider.taggedLogger("SCHttpScope")) }
             httpBuilder.apply {
-                addInterceptor(StreamOkHttpInterceptors.clientInfo(socketConfig.clientInfoHeader))
-                // With a base URL, the credential-bearing interceptors only act on that origin.
-                addInterceptor(StreamOkHttpInterceptors.apiKey(socketConfig.apiKey, baseUrl))
-                addInterceptor(StreamOkHttpInterceptors.connectionId(connectionIdHolder, baseUrl))
+                addInterceptor(
+                    StreamOkHttpInterceptors.clientInfo(socketConfig.clientInfoHeader)
+                        .scopedTo(requestScope)
+                )
+                addInterceptor(
+                    StreamOkHttpInterceptors.apiKey(socketConfig.apiKey).scopedTo(requestScope)
+                )
+                addInterceptor(
+                    StreamOkHttpInterceptors.connectionId(connectionIdHolder).scopedTo(requestScope)
+                )
                 // The error interceptor must wrap the auth interceptor: auth needs to see the raw
                 // token-error response to refresh and retry before it is turned into an exception.
-                addInterceptor(StreamOkHttpInterceptors.error(compositeSerialization))
+                addInterceptor(
+                    StreamOkHttpInterceptors.error(compositeSerialization).scopedTo(requestScope)
+                )
                 addInterceptor(
                     StreamOkHttpInterceptors.auth(
-                        socketConfig.authType,
-                        tokenManager,
-                        compositeSerialization,
-                        baseUrl,
-                    )
+                            socketConfig.authType,
+                            tokenManager,
+                            compositeSerialization,
+                        )
+                        .scopedTo(requestScope)
                 )
             }
         }

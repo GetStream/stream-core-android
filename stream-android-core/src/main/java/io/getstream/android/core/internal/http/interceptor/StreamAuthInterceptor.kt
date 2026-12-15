@@ -23,7 +23,6 @@ import io.getstream.android.core.api.model.value.StreamToken
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
 import io.getstream.android.core.api.utils.toErrorData
 import kotlinx.coroutines.runBlocking
-import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -59,11 +58,6 @@ internal class StreamAuthInterceptor(
     private val tokenManager: StreamTokenManager,
     private val jsonParser: StreamJsonSerialization,
     private val authType: String,
-    /**
-     * When set, only requests to this origin are authenticated; others pass through untouched,
-     * without loading a token or retrying.
-     */
-    private val baseUrl: HttpUrl? = null,
 ) : Interceptor {
     private companion object {
         const val HEADER_STREAM_AUTH_TYPE = "stream-auth-type"
@@ -77,10 +71,6 @@ internal class StreamAuthInterceptor(
     private val refreshLock = Any()
 
     override fun intercept(chain: Interceptor.Chain): Response {
-        if (!chain.request().url.isInScopeOf(baseUrl)) {
-            return chain.proceed(chain.request())
-        }
-
         val token =
             runBlocking { tokenManager.loadIfAbsent() }
                 .getOrEndpointException("Failed to load token.")

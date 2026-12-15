@@ -24,30 +24,45 @@ import okhttp3.OkHttpClient
 /**
  * Configuration for HTTP clients in the Stream client.
  *
- * @param httpBuilder The HTTP client builder.
- * @param automaticInterceptors Whether to add automatic interceptors.
- * @param configuredInterceptors The configured interceptors.
- * @param baseUrl The base URL of the Stream HTTP API. The automatic interceptors that attach
- *   credentials (token, API key, connection ID) only act on requests to the same scheme, host and
- *   port, so the credentials are not sent to other hosts served by the same HTTP client. Must be a
- *   valid `http` or `https` URL, otherwise client creation fails with an
- *   [IllegalArgumentException]. Blank on a config created through the deprecated constructor.
+ * @property httpBuilder The HTTP client builder.
+ * @property automaticInterceptors Whether to add automatic interceptors.
+ * @property configuredInterceptors The configured interceptors.
+ * @property baseUrl The base URL of the Stream HTTP API, or `null` on a configuration created
+ *   through the deprecated constructor. The automatic interceptors only act on requests to the same
+ *   scheme, host and port, so credentials and client details are not sent to other hosts served by
+ *   the same HTTP client. The scope is checked on the request as the automatic interceptors see it,
+ *   so a configured interceptor that rewrites the host afterwards is not covered. Must be a valid
+ *   `http` or `https` URL, otherwise client creation fails with an [IllegalArgumentException].
  */
 @StreamInternalApi
-public data class StreamHttpConfig(
+@ConsistentCopyVisibility
+public data class StreamHttpConfig
+private constructor(
     val httpBuilder: OkHttpClient.Builder,
-    val automaticInterceptors: Boolean = true,
-    val configuredInterceptors: Set<Interceptor> = emptySet(),
-    val baseUrl: StreamHttpUrl,
+    val automaticInterceptors: Boolean,
+    val configuredInterceptors: Set<Interceptor>,
+    val baseUrl: StreamHttpUrl?,
 ) {
-    // Set only by the deprecated constructor. Not part of copy(): a copy has to name a base URL.
-    private var unscoped = false
+    /**
+     * Creates a configuration whose automatic interceptors are limited to [baseUrl].
+     *
+     * @param httpBuilder The HTTP client builder.
+     * @param baseUrl The base URL of the Stream HTTP API.
+     * @param automaticInterceptors Whether to add automatic interceptors.
+     * @param configuredInterceptors The configured interceptors.
+     */
+    public constructor(
+        httpBuilder: OkHttpClient.Builder,
+        baseUrl: StreamHttpUrl,
+        automaticInterceptors: Boolean = true,
+        configuredInterceptors: Set<Interceptor> = emptySet(),
+    ) : this(httpBuilder, automaticInterceptors, configuredInterceptors, baseUrl)
 
     /**
      * Creates a configuration without a base URL.
      *
-     * The automatic interceptors then attach the credentials to every request made with the HTTP
-     * client, whatever the host.
+     * The automatic interceptors then act on every request made with the HTTP client, whatever the
+     * host.
      *
      * @param httpBuilder The HTTP client builder.
      * @param automaticInterceptors Whether to add automatic interceptors.
@@ -61,11 +76,20 @@ public data class StreamHttpConfig(
         httpBuilder: OkHttpClient.Builder,
         automaticInterceptors: Boolean = true,
         configuredInterceptors: Set<Interceptor> = emptySet(),
-    ) : this(httpBuilder, automaticInterceptors, configuredInterceptors, StreamHttpUrl("")) {
-        unscoped = true
-    }
+    ) : this(httpBuilder, automaticInterceptors, configuredInterceptors, null)
 
-    /** The base URL the credentials are limited to, or `null` when they go to every host. */
-    internal val credentialScope: StreamHttpUrl?
-        get() = baseUrl.takeUnless { unscoped }
+    /**
+     * Returns a copy with the given values and the same [baseUrl].
+     *
+     * @param httpBuilder The HTTP client builder.
+     * @param automaticInterceptors Whether to add automatic interceptors.
+     * @param configuredInterceptors The configured interceptors.
+     * @return The copied configuration.
+     */
+    public fun copy(
+        httpBuilder: OkHttpClient.Builder = this.httpBuilder,
+        automaticInterceptors: Boolean = this.automaticInterceptors,
+        configuredInterceptors: Set<Interceptor> = this.configuredInterceptors,
+    ): StreamHttpConfig =
+        StreamHttpConfig(httpBuilder, automaticInterceptors, configuredInterceptors, baseUrl)
 }
