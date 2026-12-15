@@ -50,6 +50,7 @@ import io.getstream.android.core.internal.observers.StreamNetworkAndLifecycleMon
 import io.getstream.android.core.internal.recovery.StreamConnectionRecoveryEvaluatorImpl
 import io.getstream.android.core.internal.socket.StreamSocketSession
 import io.getstream.android.core.internal.socket.model.ConnectUserData
+import io.getstream.android.core.testing.RecordingLogger
 import io.getstream.android.core.testing.TestLogger
 import io.mockk.Awaits
 import io.mockk.MockKAnnotations
@@ -73,6 +74,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -1019,6 +1021,37 @@ class StreamClientIImplTest {
         // Assert it was forwarded to subscribers
         assertTrue(forwardedEvents.contains(event))
         verify(atLeast = 1) { subscriptionManager.forEach(any()) }
+    }
+
+    @Test
+    fun `subscription onEvent does not log the event contents`() = runTest {
+        val recordingLogger = RecordingLogger()
+        logger = recordingLogger
+        val client = createClient(this)
+        coEvery { singleFlight.run(any(), any<suspend () -> StreamConnectedUser>()) } coAnswers
+            {
+                val block = secondArg<suspend () -> StreamConnectedUser>()
+                try {
+                    Result.success(block.invoke())
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                }
+            }
+        var capturedListener: StreamClientListener? = null
+        every { socketSession.subscribe(any<StreamClientListener>(), any()) } answers
+            {
+                capturedListener = firstArg()
+                Result.success(mockk(relaxed = true))
+            }
+        coEvery { tokenManager.loadIfAbsent() } returns
+            Result.failure(RuntimeException("stop here"))
+        client.connect()
+        advanceUntilIdle()
+
+        capturedListener!!.onEvent(mapOf("text" to "distinctive-payload-text"))
+
+        assertTrue(recordingLogger.messages.any { it.startsWith("[client#onEvent]") })
+        assertFalse(recordingLogger.messages.any { it.contains("distinctive-payload-text") })
     }
 
     @Test

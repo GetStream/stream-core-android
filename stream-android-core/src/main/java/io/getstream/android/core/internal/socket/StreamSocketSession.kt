@@ -83,7 +83,7 @@ internal class StreamSocketSession<T>(
     private val eventListener =
         object : StreamWebSocketListener {
             override fun onMessage(text: String) {
-                logger.v { "[onMessage] Socket message: $text" }
+                logger.v { "[onMessage] Socket message (${text.length} chars)" }
                 healthMonitor.acknowledgeHeartbeat()
                 val accepted = aggregator.offer(text)
                 if (!accepted) {
@@ -96,7 +96,7 @@ internal class StreamSocketSession<T>(
                     }
                     disconnect(error)
                 } else {
-                    logger.v { "[onMessage] Message accepted: $text" }
+                    logger.v { "[onMessage] Message accepted (${text.length} chars)" }
                 }
             }
 
@@ -215,9 +215,7 @@ internal class StreamSocketSession<T>(
             healthMonitor.onHeartbeat {
                 val healthCheckEvent = streamClientConnectedEvent?.copy()
                 if (healthCheckEvent != null) {
-                    logger.v {
-                        "[onInterval] Socket health check sending: $streamClientConnectedEvent"
-                    }
+                    logger.v { "[onInterval] Socket health check sending" }
                     eventParser
                         .serialize(StreamCompositeSerializationEvent.internal(healthCheckEvent))
                         .onSuccess { text -> internalSocket.send(text) }
@@ -363,16 +361,14 @@ internal class StreamSocketSession<T>(
                     }
 
                     override fun onMessage(text: String) {
-                        logger.d { "[onMessage] Socket message (string): $text" }
+                        logger.d { "[onMessage] Socket message (${text.length} chars)" }
                         healthMonitor.acknowledgeHeartbeat()
                         eventParser
                             .deserialize(text)
                             .onSuccess { event ->
                                 when (val coreEvent = event.core) {
                                     is StreamClientConnectedEvent -> {
-                                        logger.v {
-                                            "[onMessage] Handling connected event: $coreEvent"
-                                        }
+                                        logger.v { "[onMessage] Handling connected event" }
                                         val me = coreEvent.me
                                         val connectedUser =
                                             StreamConnectedUser(
@@ -396,7 +392,7 @@ internal class StreamSocketSession<T>(
 
                                     is StreamClientConnectionErrorEvent -> {
                                         logger.e {
-                                            "[onMessage] Socket connection recoverable error: $coreEvent"
+                                            "[onMessage] Socket connection recoverable error"
                                         }
                                         apiFailure(coreEvent.error)
                                     }
@@ -467,7 +463,9 @@ internal class StreamSocketSession<T>(
 
     /** Handles a single deserialized composite event (individual dispatch path — low traffic). */
     private fun handleSingleCompositeEvent(event: StreamCompositeSerializationEvent<T>) {
-        logger.v { "[onEvent] Individual event: $event" }
+        logger.v {
+            "[onEvent] Individual event: ${(event.core ?: event.product)?.javaClass?.simpleName}"
+        }
         val coreEvent = event.core
         val productEvent = event.product
 

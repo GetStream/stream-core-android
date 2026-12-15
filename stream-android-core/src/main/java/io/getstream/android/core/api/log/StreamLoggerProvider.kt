@@ -58,7 +58,7 @@ public interface StreamLoggerProvider {
         @JvmStatic
         @StreamInternalApi
         public fun defaultAndroidLogger(
-            minLevel: StreamLogger.LogLevel = StreamLogger.LogLevel.Verbose,
+            minLevel: StreamLogger.LogLevel = StreamLogger.LogLevel.Debug,
             honorAndroidIsLoggable: Boolean = false,
         ): StreamLoggerProvider =
             object : StreamLoggerProvider {

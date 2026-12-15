@@ -103,7 +103,7 @@ internal class StreamClientImpl<T>(
                         }
 
                         override fun onEvent(event: Any) {
-                            logger.v { "[client#onEvent]: $event" }
+                            logger.v { "[client#onEvent]: ${event.javaClass.simpleName}" }
                             subscriptionManager.forEach { it.onEvent(event) }
                         }
 

@@ -71,6 +71,21 @@ internal class StreamLoggerProviderTest {
     }
 
     @Test
+    fun `default logger drops verbose and emits debug when no min level is given`() {
+        // Given
+        stubLogDefaults()
+        val logger = StreamLoggerProvider.defaultAndroidLogger().taggedLogger(tag)
+
+        // When
+        logger.v { "verbose" }
+        logger.d { "debug" }
+
+        // Then
+        verify(exactly = 0) { Log.println(Log.VERBOSE, any(), any()) }
+        verify(exactly = 1) { Log.println(Log.DEBUG, tag, "debug") }
+    }
+
+    @Test
     fun `default logger honors isLoggable gate`() {
         // Given
         stubLogDefaults()

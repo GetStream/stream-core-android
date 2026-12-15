@@ -40,6 +40,7 @@ import io.getstream.android.core.internal.model.events.StreamHealthCheckEvent
 import io.getstream.android.core.internal.serialization.StreamCompositeEventSerializationImpl
 import io.getstream.android.core.internal.serialization.StreamCompositeSerializationEvent
 import io.getstream.android.core.internal.socket.model.ConnectUserData
+import io.getstream.android.core.testing.RecordingLogger
 import io.mockk.MockKAnnotations
 import io.mockk.Runs
 import io.mockk.every
@@ -1625,4 +1626,86 @@ class StreamSocketSessionTest {
 
     private fun connectUserData(): ConnectUserData =
         ConnectUserData("u", "t", null, null, false, null, emptyMap())
+
+    private fun sessionWith(logger: StreamLogger) =
+        StreamSocketSession(
+            logger = logger,
+            config = config,
+            internalSocket = socket,
+            jsonSerialization = json,
+            eventParser = parser,
+            healthMonitor = health,
+            aggregator = aggregator,
+            subscriptionManager = subs,
+            products = listOf("feeds"),
+        )
+
+    @Test
+    fun `lifecycle onMessage does not log the message contents`() {
+        val recordingLogger = RecordingLogger()
+        val session = sessionWith(recordingLogger)
+        every { aggregator.offer(any()) } returns true
+        val listener =
+            StreamSocketSession::class.java.getDeclaredField("eventListener").let {
+                it.isAccessible = true
+                it.get(session) as StreamWebSocketListener
+            }
+
+        listener.onMessage("""{"text":"distinctive-payload-text"}""")
+
+        assertTrue(recordingLogger.messages.isNotEmpty())
+        assertFalse(recordingLogger.messages.any { it.contains("distinctive-payload-text") })
+    }
+
+    @Test
+    fun `handshake and event dispatch do not log message or event contents`() = runTest {
+        val recordingLogger = RecordingLogger()
+        val session = sessionWith(recordingLogger)
+        var onEventCb: (suspend (Any) -> Unit)? = null
+        every { aggregator.onEvent(any()) } answers { onEventCb = arg(0) }
+        var heartbeat: (suspend () -> Unit)? = null
+        every { health.onHeartbeat(any()) } answers { heartbeat = firstArg() }
+        every { socket.subscribe(any<StreamWebSocketListener>()) } returns
+            Result.success(mockk(relaxed = true))
+        var hsListener: StreamWebSocketListener? = null
+        every { socket.subscribe(any<StreamWebSocketListener>(), any()) } answers
+            {
+                hsListener = firstArg()
+                Result.success(mockk(relaxed = true))
+            }
+        val connectedJson = """{"type":"connection.ok","me":"distinctive-payload-text"}"""
+        val connectedEvent =
+            mockk<StreamClientConnectedEvent>(relaxed = true).also {
+                every { it.connectionId } returns "conn-xyz"
+                every { it.copy() } returns it
+                every { it.toString() } returns "distinctive-connected-event"
+            }
+        every { parser.deserialize(connectedJson) } returns
+            Result.success(StreamCompositeSerializationEvent.internal(connectedEvent))
+        every { socket.open(config) } answers
+            {
+                hsListener!!.onMessage(connectedJson)
+                Result.success(Unit)
+            }
+        every { parser.serialize(any()) } returns Result.success("{}")
+        every { socket.send(any<String>()) } returns Result.success("Unit")
+
+        val res = session.connect(ConnectUserData(userId = "user-123", token = "tok"))
+        assertTrue(res.isSuccess)
+
+        requireNotNull(heartbeat).invoke()
+        val event =
+            mockk<StreamClientWsEvent>(relaxed = true).also {
+                every { it.toString() } returns "distinctive-individual-event"
+            }
+        requireNotNull(onEventCb).invoke(StreamCompositeSerializationEvent.internal<Unit>(event))
+
+        val logged = recordingLogger.messages
+        assertTrue(logged.any { it.contains("(${connectedJson.length} chars)") })
+        assertTrue(logged.any { it.contains("[onInterval] Socket health check sending") })
+        assertTrue(logged.any { it.contains("[onEvent] Individual event") })
+        assertFalse(logged.any { it.contains("distinctive-payload-text") })
+        assertFalse(logged.any { it.contains("distinctive-connected-event") })
+        assertFalse(logged.any { it.contains("distinctive-individual-event") })
+    }
 }
