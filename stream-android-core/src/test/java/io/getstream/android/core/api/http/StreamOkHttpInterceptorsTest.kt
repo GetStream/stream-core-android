@@ -20,8 +20,10 @@ package io.getstream.android.core.api.http
 
 import io.getstream.android.core.annotations.StreamInternalApi
 import io.getstream.android.core.api.authentication.StreamTokenManager
+import io.getstream.android.core.api.log.StreamLogger
 import io.getstream.android.core.api.model.value.StreamApiKey
 import io.getstream.android.core.api.model.value.StreamHttpClientInfoHeader
+import io.getstream.android.core.api.model.value.StreamHttpUrl
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
 import io.getstream.android.core.api.socket.StreamConnectionIdHolder
 import io.getstream.android.core.internal.http.interceptor.StreamApiKeyInterceptor
@@ -31,9 +33,13 @@ import io.getstream.android.core.internal.http.interceptor.StreamConnectionIdInt
 import io.getstream.android.core.internal.http.interceptor.StreamEndpointErrorInterceptor
 import io.getstream.android.core.testutil.assertFieldEquals
 import io.getstream.android.core.testutil.readPrivateField
+import io.mockk.every
 import io.mockk.mockk
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import okhttp3.Interceptor
+import okhttp3.Request
 import org.junit.Test
 
 internal class StreamOkHttpInterceptorsTest {
@@ -123,4 +129,47 @@ internal class StreamOkHttpInterceptorsTest {
         assertTrue(interceptor is StreamEndpointErrorInterceptor)
         interceptor.assertFieldEquals("jsonParser", jsonParser)
     }
+
+    @Test
+    fun `scoped factory limits the interceptor to the base url`() {
+        // Given
+        val calls = mutableListOf<String>()
+        val delegate = Interceptor { chain ->
+            calls += chain.request().url.host
+            chain.proceed(chain.request())
+        }
+
+        // When
+        val interceptor =
+            StreamOkHttpInterceptors.scoped(
+                delegate,
+                StreamHttpUrl("https://chat.stream-io-api.com"),
+                mockk<StreamLogger>(relaxed = true),
+            )
+        interceptor.intercept(chainFor("https://chat.stream-io-api.com/v1/ping"))
+        interceptor.intercept(chainFor("https://example.com/image.png"))
+
+        // Then
+        assertEquals(listOf("chat.stream-io-api.com"), calls)
+    }
+
+    @Test
+    fun `scoped factory rejects an invalid base url`() {
+        val delegate = Interceptor { chain -> chain.proceed(chain.request()) }
+
+        val error =
+            assertFailsWith<IllegalArgumentException> {
+                StreamOkHttpInterceptors.scoped(
+                    delegate,
+                    StreamHttpUrl("not a url"),
+                    mockk<StreamLogger>(relaxed = true),
+                )
+            }
+        assertTrue(error.message!!.contains("not a url"))
+    }
+
+    private fun chainFor(url: String): Interceptor.Chain =
+        mockk<Interceptor.Chain>(relaxed = true).also {
+            every { it.request() } returns Request.Builder().url(url).build()
+        }
 }

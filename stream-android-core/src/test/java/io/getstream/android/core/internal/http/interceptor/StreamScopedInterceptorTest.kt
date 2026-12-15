@@ -17,6 +17,7 @@
 package io.getstream.android.core.internal.http.interceptor
 
 import io.getstream.android.core.api.authentication.StreamTokenManager
+import io.getstream.android.core.api.log.StreamLogger
 import io.getstream.android.core.api.model.exceptions.StreamEndpointErrorData
 import io.getstream.android.core.api.model.value.StreamApiKey
 import io.getstream.android.core.api.model.value.StreamHttpUrl
@@ -32,8 +33,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
-import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -45,16 +46,29 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 
-class StreamBaseUrlScopeTest {
+class StreamScopedInterceptorTest {
     private lateinit var baseServer: MockWebServer
     private lateinit var otherServer: MockWebServer
-    private lateinit var baseUrl: HttpUrl
+    private lateinit var scope: StreamRequestScope
+    private val warnings = mutableListOf<String>()
+    private val logger =
+        object : StreamLogger {
+            override fun log(
+                level: StreamLogger.LogLevel,
+                throwable: Throwable?,
+                message: () -> String,
+            ) {
+                if (level == StreamLogger.LogLevel.Warning) {
+                    warnings += message()
+                }
+            }
+        }
 
     @Before
     fun setUp() {
         baseServer = MockWebServer().apply { start() }
         otherServer = MockWebServer().apply { start() }
-        baseUrl = baseServer.url("/")
+        scope = StreamRequestScope(baseServer.url("/"), logger)
     }
 
     @After
@@ -64,11 +78,6 @@ class StreamBaseUrlScopeTest {
     }
 
     // --- Origin match ---
-
-    @Test
-    fun `every url is in scope when there is no base url`() {
-        assertTrue("https://example.com/v1/ping".toHttpUrl().isInScopeOf(null))
-    }
 
     @Test
     fun `same scheme host and port is in scope whatever the path`() {
@@ -115,10 +124,62 @@ class StreamBaseUrlScopeTest {
     }
 
     @Test
-    fun `toScopeUrl rejects a value that is not an http url`() {
-        assertFailsWith<IllegalArgumentException> { StreamHttpUrl("not a url").toScopeUrl() }
+    fun `toScopeUrl rejects a value that is not an http url and names it`() {
+        val error =
+            assertFailsWith<IllegalArgumentException> { StreamHttpUrl("not a url").toScopeUrl() }
+        assertTrue(error.message!!.contains("not a url"))
         assertFailsWith<IllegalArgumentException> {
             StreamHttpUrl("wss://chat.stream-io-api.com").toScopeUrl()
+        }
+    }
+
+    // --- Decorator ---
+
+    @Test
+    fun `scopedTo without a scope returns the interceptor itself`() {
+        val interceptor = Interceptor { chain -> chain.proceed(chain.request()) }
+
+        assertSame(interceptor, interceptor.scopedTo(null))
+    }
+
+    @Test
+    fun `delegate is not called for another origin`() {
+        var calls = 0
+        val delegate = Interceptor { chain ->
+            calls++
+            chain.proceed(chain.request())
+        }
+        val client = client(delegate.scopedTo(scope))
+
+        execute(client, baseServer, "/v1/ping")
+        execute(client, otherServer, "/image.png")
+
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `warns once per skipped origin with scheme host and port only`() {
+        val thirdServer = MockWebServer().apply { start() }
+        try {
+            val passThrough = Interceptor { chain -> chain.proceed(chain.request()) }
+            // Two interceptors share the scope, as in the automatic chain.
+            val client =
+                OkHttpClient.Builder()
+                    .addInterceptor(passThrough.scopedTo(scope))
+                    .addInterceptor(passThrough.scopedTo(scope))
+                    .build()
+
+            execute(client, baseServer, "/v1/ping")
+            execute(client, otherServer, "/secret/path?token=abc")
+            execute(client, otherServer, "/another?token=def")
+            execute(client, thirdServer, "/image.png")
+
+            assertEquals(2, warnings.size)
+            assertTrue(warnings[0].contains("http://${otherServer.hostName}:${otherServer.port}"))
+            assertTrue(warnings[1].contains("http://${thirdServer.hostName}:${thirdServer.port}"))
+            assertTrue(warnings.none { it.contains("secret") || it.contains("token") })
+        } finally {
+            thirdServer.shutdown()
         }
     }
 
@@ -126,7 +187,7 @@ class StreamBaseUrlScopeTest {
 
     @Test
     fun `api key is added for the base url`() {
-        val client = client(StreamApiKeyInterceptor(StreamApiKey.fromString("key123"), baseUrl))
+        val client = client(apiKeyInterceptor())
 
         val recorded = execute(client, baseServer, "/v1/resources?x=1")
 
@@ -136,7 +197,7 @@ class StreamBaseUrlScopeTest {
 
     @Test
     fun `api key is not added for another origin`() {
-        val client = client(StreamApiKeyInterceptor(StreamApiKey.fromString("key123"), baseUrl))
+        val client = client(apiKeyInterceptor())
 
         val recorded = execute(client, otherServer, "/image.png?x=1")
 
@@ -147,8 +208,7 @@ class StreamBaseUrlScopeTest {
 
     @Test
     fun `connection id is added for the base url`() {
-        val holder = StreamConnectionIdHolderImpl().apply { setConnectionId("abc123").getOrThrow() }
-        val client = client(StreamConnectionIdInterceptor(holder, baseUrl))
+        val client = client(connectionIdInterceptor())
 
         val recorded = execute(client, baseServer, "/v1/resources?x=1")
 
@@ -158,8 +218,7 @@ class StreamBaseUrlScopeTest {
 
     @Test
     fun `connection id is not added for another origin`() {
-        val holder = StreamConnectionIdHolderImpl().apply { setConnectionId("abc123").getOrThrow() }
-        val client = client(StreamConnectionIdInterceptor(holder, baseUrl))
+        val client = client(connectionIdInterceptor())
 
         val recorded = execute(client, otherServer, "/image.png?x=1")
 
@@ -172,7 +231,7 @@ class StreamBaseUrlScopeTest {
     fun `auth headers are added for the base url`() {
         val tokenManager = mockk<StreamTokenManager>()
         coEvery { tokenManager.loadIfAbsent() } returns Result.success(StreamToken.fromString("t1"))
-        val client = client(StreamAuthInterceptor(tokenManager, mockk(), "jwt", baseUrl))
+        val client = client(StreamAuthInterceptor(tokenManager, mockk(), "jwt").scopedTo(scope))
 
         val recorded = execute(client, baseServer, "/v1/ping")
 
@@ -183,7 +242,7 @@ class StreamBaseUrlScopeTest {
     @Test
     fun `auth headers are not added and no token is loaded for another origin`() {
         val tokenManager = mockk<StreamTokenManager>()
-        val client = client(StreamAuthInterceptor(tokenManager, mockk(), "jwt", baseUrl))
+        val client = client(StreamAuthInterceptor(tokenManager, mockk(), "jwt").scopedTo(scope))
 
         val recorded = execute(client, otherServer, "/image.png")
 
@@ -199,7 +258,7 @@ class StreamBaseUrlScopeTest {
         val tokenError = mockk<StreamEndpointErrorData>().also { every { it.code } returns 40 }
         every { json.fromJson(any(), StreamEndpointErrorData::class.java) } returns
             Result.success(tokenError)
-        val client = client(StreamAuthInterceptor(tokenManager, json, "jwt", baseUrl))
+        val client = client(StreamAuthInterceptor(tokenManager, json, "jwt").scopedTo(scope))
         otherServer.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":40}"""))
 
         val request = Request.Builder().url(otherServer.url("/image.png")).build()
@@ -213,6 +272,14 @@ class StreamBaseUrlScopeTest {
     }
 
     // --- Helpers ---
+
+    private fun apiKeyInterceptor(): Interceptor =
+        StreamApiKeyInterceptor(StreamApiKey.fromString("key123")).scopedTo(scope)
+
+    private fun connectionIdInterceptor(): Interceptor {
+        val holder = StreamConnectionIdHolderImpl().apply { setConnectionId("abc123").getOrThrow() }
+        return StreamConnectionIdInterceptor(holder).scopedTo(scope)
+    }
 
     private fun client(interceptor: Interceptor): OkHttpClient =
         OkHttpClient.Builder().addInterceptor(interceptor).build()
