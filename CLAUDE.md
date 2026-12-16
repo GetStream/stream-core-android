@@ -14,6 +14,10 @@ Stream Android Core is an **internal foundational library** that powers all of S
 - Thread-safe APIs with coroutine-based concurrency
 - kotlinx.serialization for JSON (compiler plugin, no reflection)
 
+## Public repository
+
+This repository is public. Follow the "Public repository" section of @AGENTS.md.
+
 ## Build Commands
 
 ### Testing
