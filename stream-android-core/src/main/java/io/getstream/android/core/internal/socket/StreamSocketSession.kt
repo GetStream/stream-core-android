@@ -409,10 +409,14 @@ internal class StreamSocketSession<T>(
                                 }
                             }
                             .onFailure {
-                                logger.e(it) {
-                                    "[onMessage] Failed to deserialize socket message. ${it.message}"
-                                }
-                                failure(it)
+                                // Parser messages quote the input, so the parser exception is
+                                // neither logged nor passed on, not even as a cause.
+                                val error =
+                                    StreamClientException(
+                                        "Failed to deserialize socket message (${text.length} chars). ${it.javaClass.simpleName}"
+                                    )
+                                logger.e { "[onMessage] ${error.message}" }
+                                failure(error)
                             }
                     }
 
