@@ -229,12 +229,14 @@ internal class StreamClientImpl<T>(
             onSuccess = { recovery ->
                 when (recovery) {
                     is Recovery.Connect<*> -> {
-                        logger.v { "[recovery] Connecting: $recovery" }
+                        logger.v { "[recovery] Connecting: ${recovery.why?.javaClass?.simpleName}" }
                         connect().notifyFailure(subscriptionManager)
                     }
 
                     is Recovery.Disconnect<*> -> {
-                        logger.v { "[recovery] Disconnecting: $recovery" }
+                        logger.v {
+                            "[recovery] Disconnecting: ${recovery.why?.javaClass?.simpleName}"
+                        }
                         mutableConnectionState.update(StreamConnectionState.Disconnected())
                         runCatchingCancellable {
                                 singleFlight.cancel(connectKey).getOrThrow()
