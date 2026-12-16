@@ -50,6 +50,7 @@ import io.getstream.android.core.internal.observers.StreamNetworkAndLifecycleMon
 import io.getstream.android.core.internal.recovery.StreamConnectionRecoveryEvaluatorImpl
 import io.getstream.android.core.internal.socket.StreamSocketSession
 import io.getstream.android.core.internal.socket.model.ConnectUserData
+import io.getstream.android.core.testing.RecordingLogger
 import io.getstream.android.core.testing.TestLogger
 import io.mockk.Awaits
 import io.mockk.MockKAnnotations
@@ -61,6 +62,7 @@ import io.mockk.just
 import io.mockk.justRun
 import io.mockk.mockk
 import io.mockk.verify
+import java.util.Date
 import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +75,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -1022,6 +1025,37 @@ class StreamClientIImplTest {
     }
 
     @Test
+    fun `subscription onEvent does not log the event contents`() = runTest {
+        val recordingLogger = RecordingLogger()
+        logger = recordingLogger
+        val client = createClient(this)
+        coEvery { singleFlight.run(any(), any<suspend () -> StreamConnectedUser>()) } coAnswers
+            {
+                val block = secondArg<suspend () -> StreamConnectedUser>()
+                try {
+                    Result.success(block.invoke())
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                }
+            }
+        var capturedListener: StreamClientListener? = null
+        every { socketSession.subscribe(any<StreamClientListener>(), any()) } answers
+            {
+                capturedListener = firstArg()
+                Result.success(mockk(relaxed = true))
+            }
+        coEvery { tokenManager.loadIfAbsent() } returns
+            Result.failure(RuntimeException("stop here"))
+        client.connect()
+        advanceUntilIdle()
+
+        capturedListener!!.onEvent(mapOf("text" to "distinctive-payload-text"))
+
+        assertTrue(recordingLogger.messages.any { it.startsWith("[client#onEvent]") })
+        assertFalse(recordingLogger.messages.any { it.contains("distinctive-payload-text") })
+    }
+
+    @Test
     fun `subscription onError forwards to subscribers`() = runTest {
         val client = createClient(this)
         coEvery { singleFlight.run(any(), any<suspend () -> StreamConnectedUser>()) } coAnswers
@@ -1089,5 +1123,100 @@ class StreamClientIImplTest {
         verify { tokenManager.invalidate() }
         coVerify { tokenManager.refresh() }
         coVerify(exactly = 2) { socketSession.connect(any()) }
+    }
+
+    @Test
+    fun `connect and state updates do not log the connected user or the disconnect cause`() =
+        runTest {
+            val recordingLogger = RecordingLogger()
+            logger = recordingLogger
+            val client = createClient(this)
+            val connectedUser =
+                StreamConnectedUser(
+                    createdAt = Date(0L),
+                    id = "u1",
+                    language = "en",
+                    role = "user",
+                    updatedAt = Date(0L),
+                    blockedUserIds = listOf("distinctive-blocked-user"),
+                    teams = listOf("distinctive-team"),
+                    custom = mapOf("key" to "distinctive-custom-value"),
+                    image = "https://example.test/distinctive-image.png",
+                    name = "distinctive-user-name",
+                )
+            val connectedState = StreamConnectionState.Connected(connectedUser, "conn-1")
+            var capturedListener: StreamClientListener? = null
+            every { socketSession.subscribe(any<StreamClientListener>(), any()) } answers
+                {
+                    capturedListener = firstArg()
+                    Result.success(mockk(relaxed = true))
+                }
+            coEvery { tokenManager.loadIfAbsent() } returns
+                Result.success(StreamToken.fromString("tok"))
+            coEvery { socketSession.connect(any()) } returns Result.success(connectedState)
+            every { connectionIdHolder.setConnectionId("conn-1") } returns Result.success("conn-1")
+
+            assertSame(connectedUser, client.connect().getOrThrow())
+            capturedListener!!.onState(connectedState)
+            capturedListener!!.onState(
+                StreamConnectionState.Disconnected(
+                    IllegalStateException("JSON input: distinctive-payload-fragment")
+                )
+            )
+            advanceUntilIdle()
+
+            val logged = recordingLogger.messages
+            assertTrue(logged.any { it == "Connected to socket: Connected(userId=u1)" })
+            assertTrue(logged.any { it == "[client#onState]: Connected(userId=u1)" })
+            assertTrue(
+                logged.any { it == "[client#onState]: Disconnected(cause=IllegalStateException)" }
+            )
+            assertEquals(emptyList<String>(), logged.filter { it.contains("distinctive") })
+        }
+
+    @Test
+    fun `recovery does not log the network snapshot`() = runTest {
+        val recordingLogger = RecordingLogger()
+        logger = recordingLogger
+        var networkListener: StreamNetworkAndLifecycleMonitorListener? = null
+        val networkMonitor = capturingNetworkMonitor { networkListener = it }
+        val snapshot =
+            StreamNetworkInfo.Snapshot(
+                signal =
+                    StreamNetworkInfo.Signal.Wifi(
+                        rssiDbm = -40,
+                        level0to4 = 4,
+                        ssid = "distinctive-ssid",
+                        bssid = "distinctive-bssid",
+                        frequencyMhz = 5180,
+                    )
+            )
+        val networkState = StreamNetworkState.Available(snapshot)
+        val recoveryEvaluator = mockk<StreamConnectionRecoveryEvaluator>()
+        coEvery { recoveryEvaluator.evaluate(any(), any(), any()) } returnsMany
+            listOf(
+                Result.success(Recovery.Connect(snapshot)),
+                Result.success(Recovery.Disconnect(networkState)),
+            )
+        stubSubscriptionManager()
+        coEvery { tokenManager.loadIfAbsent() } returns Result.failure(RuntimeException("no token"))
+        every { socketSession.disconnect() } returns Result.success(Unit)
+        every { socketSession.subscribe(any<StreamClientListener>(), any()) } returns
+            Result.success(mockk(relaxed = true))
+        val client = createClient(this, networkMonitor, recoveryEvaluator)
+        client.connect().onFailure {}
+        advanceUntilIdle()
+        val listener = networkListener ?: error("Network listener not registered")
+
+        listener.onNetworkAndLifecycleState(networkState, StreamLifecycleState.Foreground)
+        advanceUntilIdle()
+        listener.onNetworkAndLifecycleState(networkState, StreamLifecycleState.Background)
+        advanceUntilIdle()
+
+        val logged = recordingLogger.messages
+        assertEquals(2, logged.count { it == "[debounce] Delivering settled value" })
+        assertTrue(logged.any { it == "[recovery] Connecting: Snapshot" })
+        assertTrue(logged.any { it == "[recovery] Disconnecting: Available" })
+        assertEquals(emptyList<String>(), logged.filter { it.contains("distinctive") })
     }
 }

@@ -19,6 +19,10 @@ package io.getstream.android.core.internal.serialization
 import io.getstream.android.core.api.log.StreamLogger
 import io.getstream.android.core.api.model.exceptions.StreamClientException
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
+import io.getstream.android.core.internal.model.StreamConnectUserDetailsRequest
+import io.getstream.android.core.internal.model.authentication.StreamWSAuthMessageRequest
+import io.getstream.android.core.internal.model.events.StreamClientConnectedEvent
+import io.getstream.android.core.testing.RecordingLogger
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -292,5 +296,106 @@ class StreamCompositeJsonSerializationTest {
         assertTrue(result.isFailure)
         assertEquals(boom, result.exceptionOrNull())
         verify { logger.v(any()) }
+    }
+
+    @Test
+    fun `toJson failure does not log the auth request token`() {
+        val token = "dummy-token-for-log-test"
+        val logger = RecordingLogger()
+        val composite =
+            StreamCompositeJsonSerialization(
+                logger = logger,
+                internal = StreamKotlinxJsonSerializationImpl(),
+                external = null,
+                internalOnly = setOf(StreamWSAuthMessageRequest::class.java),
+            )
+        val request =
+            StreamWSAuthMessageRequest(
+                products = listOf("feeds"),
+                token = token,
+                userDetails =
+                    StreamConnectUserDetailsRequest(
+                        id = "user-1",
+                        custom = mapOf("score" to Double.NaN),
+                    ),
+            )
+
+        val result = composite.toJson(request)
+
+        assertTrue(result.isFailure)
+        assertTrue(logger.messages.isNotEmpty())
+        assertFalse(logger.messages.any { it.contains(token) })
+        assertTrue(logger.messages.any { it.contains("StreamWSAuthMessageRequest") })
+    }
+
+    @Test
+    fun `toJson fallback does not log the object`() {
+        val logger = RecordingLogger()
+        val internal = mockk<StreamJsonSerialization>()
+        val external = mockk<StreamJsonSerialization>()
+        every { internal.toJson(any()) } returns Result.failure(RuntimeException("boom"))
+        every { external.toJson(any()) } returns Result.success("{}")
+        val composite = StreamCompositeJsonSerialization(logger, internal, external)
+
+        composite.toJson(Foo(987_654_321))
+
+        assertTrue(logger.messages.isNotEmpty())
+        assertFalse(logger.messages.any { it.contains("987654321") })
+    }
+
+    @Test
+    fun `fromJson failure does not log the raw payload`() {
+        val raw = """{"y":"distinctive-payload-text"}"""
+        val boom = RuntimeException("boom")
+        listOf(emptySet(), setOf<Class<*>>(Bar::class.java)).forEach { internalOnly ->
+            val logger = RecordingLogger()
+            val internal = mockk<StreamJsonSerialization>()
+            every { internal.fromJson(any(), Bar::class.java) } returns Result.failure(boom)
+            val composite =
+                StreamCompositeJsonSerialization(
+                    logger = logger,
+                    internal = internal,
+                    external = null,
+                    internalOnly = internalOnly,
+                )
+
+            composite.fromJson(raw, Bar::class.java)
+
+            assertTrue(logger.messages.isNotEmpty())
+            assertFalse(logger.messages.any { it.contains("distinctive-payload-text") })
+            assertTrue(logger.messages.all { it.contains("(${raw.length} chars)") })
+        }
+    }
+
+    @Test
+    fun `fromJson failure does not log an excerpt of the raw payload`() {
+        val raw = """{"connection_id":"distinctive-payload-text","me":1}"""
+        val logger = RecordingLogger()
+        val composite =
+            StreamCompositeJsonSerialization(
+                logger = logger,
+                internal = StreamKotlinxJsonSerializationImpl(),
+                external = null,
+            )
+
+        val result = composite.fromJson(raw, StreamClientConnectedEvent::class.java)
+
+        assertTrue(result.isFailure)
+        assertTrue(logger.messages.isNotEmpty())
+        assertFalse(logger.messages.any { it.contains("distinctive-payload-text") })
+    }
+
+    @Test
+    fun `auth request toString redacts the token`() {
+        val token = "dummy-token-for-log-test"
+        val request =
+            StreamWSAuthMessageRequest(
+                products = listOf("feeds"),
+                token = token,
+                userDetails = StreamConnectUserDetailsRequest(id = "user-1"),
+            )
+
+        assertFalse(request.toString().contains(token))
+        assertTrue(request.toString().contains("token=<redacted>"))
     }
 }

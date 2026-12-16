@@ -18,19 +18,25 @@ package io.getstream.android.core.internal.http.interceptor
 
 import io.getstream.android.core.api.model.exceptions.StreamEndpointErrorData
 import io.getstream.android.core.api.model.exceptions.StreamEndpointException
+import io.getstream.android.core.api.model.value.StreamApiKey
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
+import io.getstream.android.core.internal.socket.connection.StreamConnectionIdHolderImpl
 import java.io.IOException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import okhttp3.Connection
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Test
 
 internal class StreamEndpointErrorInterceptorTest {
@@ -148,6 +154,53 @@ internal class StreamEndpointErrorInterceptorTest {
 
                 assertTrue(body.closed)
             }
+    }
+
+    @Test
+    fun `exception message omits the query string`() {
+        val server = MockWebServer().apply { start() }
+        try {
+            val holder =
+                StreamConnectionIdHolderImpl().apply {
+                    setConnectionId("conn-1234-session").getOrThrow()
+                }
+            val url = server.url("/api/v2/feeds/search?q=private+search+text")
+
+            listOf(
+                    Result.success(StreamEndpointErrorData(code = 4)),
+                    Result.failure<StreamEndpointErrorData>(IOException("boom")),
+                )
+                .forEach { parsed ->
+                    server.enqueue(MockResponse().setResponseCode(400).setBody("{}"))
+                    val apiKey = StreamApiKey.fromString("my_api_key")
+                    val failing =
+                        OkHttpClient.Builder()
+                            .addInterceptor(StreamApiKeyInterceptor(apiKey))
+                            .addInterceptor(StreamConnectionIdInterceptor(holder))
+                            .addInterceptor(
+                                StreamEndpointErrorInterceptor(MockJsonSerialization(parsed))
+                            )
+                            .build()
+
+                    val exception =
+                        assertFailsWith<StreamEndpointException> {
+                            failing.newCall(Request.Builder().url(url).build()).execute()
+                        }
+
+                    val sent = server.takeRequest().requestUrl!!
+                    assertEquals("my_api_key", sent.queryParameter("api_key"))
+                    assertEquals("conn-1234-session", sent.queryParameter("connection_id"))
+                    assertEquals(
+                        "Failed request: ${server.url("/api/v2/feeds/search")}",
+                        exception.message,
+                    )
+                    listOf("?", "api_key", "connection_id", "private").forEach {
+                        assertFalse(exception.message!!.contains(it))
+                    }
+                }
+        } finally {
+            server.shutdown()
+        }
     }
 
     private class ClosableBody(content: String) : ResponseBody() {

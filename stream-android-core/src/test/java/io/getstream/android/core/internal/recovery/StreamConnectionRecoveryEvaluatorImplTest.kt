@@ -25,11 +25,13 @@ import io.getstream.android.core.api.model.connection.network.StreamNetworkInfo
 import io.getstream.android.core.api.model.connection.network.StreamNetworkState
 import io.getstream.android.core.api.model.connection.recovery.Recovery
 import io.getstream.android.core.api.processing.StreamSingleFlightProcessor
+import io.getstream.android.core.testing.RecordingLogger
 import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.test.runTest
 
@@ -361,6 +363,66 @@ class StreamConnectionRecoveryEvaluatorImplTest {
         assertNull(recovery)
     }
 
+    @Test
+    fun `evaluate does not log the connected user, the snapshot or the disconnect cause`() =
+        runTest {
+            val recordingLogger = RecordingLogger()
+            val evaluator =
+                StreamConnectionRecoveryEvaluatorImpl(
+                    recordingLogger,
+                    ImmediateSingleFlightProcessor(),
+                )
+            val snapshot =
+                StreamNetworkInfo.Snapshot(
+                    signal =
+                        StreamNetworkInfo.Signal.Wifi(
+                            rssiDbm = -40,
+                            level0to4 = 4,
+                            ssid = "distinctive-ssid",
+                            bssid = "distinctive-bssid",
+                            frequencyMhz = 5180,
+                        )
+                )
+            val user =
+                StreamConnectedUser(
+                    createdAt = Date(0L),
+                    id = TEST_USER_ID,
+                    language = "en",
+                    role = "user",
+                    updatedAt = Date(0L),
+                    teams = emptyList(),
+                    custom = mapOf("key" to "distinctive-custom-value"),
+                    name = "distinctive-user-name",
+                )
+
+            evaluator.evaluate(
+                connectionState = StreamConnectionState.Connected(user, TEST_CONNECTION_ID),
+                lifecycleState = StreamLifecycleState.Foreground,
+                networkState = available(snapshot),
+            )
+            evaluator.evaluate(
+                connectionState =
+                    StreamConnectionState.Disconnected(
+                        IllegalStateException("JSON input: distinctive-payload-fragment")
+                    ),
+                lifecycleState = StreamLifecycleState.Foreground,
+                networkState = available(snapshot),
+            )
+
+            val logged = recordingLogger.messages
+            assertEquals(2, logged.size)
+            assertTrue(
+                logged[0].startsWith("[evaluate] connectionState=Connected(userId=$TEST_USER_ID),")
+            )
+            assertTrue(
+                logged[1].startsWith(
+                    "[evaluate] connectionState=Disconnected(cause=IllegalStateException),"
+                )
+            )
+            assertTrue(logged.all { it.endsWith("networkState=Available") })
+            assertEquals(emptyList(), logged.filter { line -> MARKERS.any { line.contains(it) } })
+        }
+
     private fun evaluator(): StreamConnectionRecoveryEvaluatorImpl =
         StreamConnectionRecoveryEvaluatorImpl(NoopLogger, ImmediateSingleFlightProcessor())
 
@@ -410,5 +472,13 @@ class StreamConnectionRecoveryEvaluatorImplTest {
     private companion object {
         private const val TEST_USER_ID = "user-id"
         private const val TEST_CONNECTION_ID = "connection-id"
+        private val MARKERS =
+            listOf(
+                "distinctive-ssid",
+                "distinctive-bssid",
+                "distinctive-custom-value",
+                "distinctive-user-name",
+                "distinctive-payload-fragment",
+            )
     }
 }

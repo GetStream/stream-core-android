@@ -44,7 +44,7 @@ internal class StreamDebouncerImpl<T>(
             scope.launch {
                 delay(delayMs)
                 val settled = pendingValue.getAndSet(null) ?: return@launch
-                logger.v { "[debounce] Delivering settled value: $settled" }
+                logger.v { "[debounce] Delivering settled value" }
                 callback(settled)
             }
         if (!pendingJob.compareAndSet(oldJob, newJob)) {

@@ -20,7 +20,9 @@ import io.getstream.android.core.api.model.exceptions.StreamEndpointException
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
 import io.getstream.android.core.api.utils.toErrorData
 import kotlin.fold
+import okhttp3.HttpUrl
 import okhttp3.Interceptor
+import okhttp3.Request
 import okhttp3.Response
 
 /**
@@ -43,13 +45,13 @@ internal class StreamEndpointErrorInterceptor(private val jsonParser: StreamJson
             errorData.fold(
                 onSuccess = { apiError ->
                     throw StreamEndpointException(
-                        "Failed request: ${chain.request().url}",
+                        "Failed request: ${chain.request().urlWithoutQuery()}",
                         apiError,
                     )
                 },
                 onFailure = { error ->
                     throw StreamEndpointException(
-                        message = "Failed request: ${chain.request().url}",
+                        message = "Failed request: ${chain.request().urlWithoutQuery()}",
                         cause = error,
                     )
                 },
@@ -57,4 +59,8 @@ internal class StreamEndpointErrorInterceptor(private val jsonParser: StreamJson
         }
         return response
     }
+
+    /** The query carries the API key, the connection id and product parameters. */
+    private fun Request.urlWithoutQuery(): HttpUrl =
+        url.newBuilder().username("").password("").query(null).fragment(null).build()
 }

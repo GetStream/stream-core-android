@@ -161,11 +161,18 @@ internal class StreamEventAggregatorImpl<T>(
                 policy
                     .deserialize(raw)
                     .onFailure { e ->
-                        logger?.e(e) { "[collector] Failed to deserialize event. ${e.message}" }
+                        // No message and no throwable: parser messages quote the input.
+                        logger?.e {
+                            "[collector] Failed to deserialize event (${raw.length} chars). ${e.javaClass.simpleName}"
+                        }
                     }
                     .getOrNull()
             }
-            .onFailure { e -> logger?.e(e) { "[collector] Deserializer threw. ${e.message}" } }
+            .onFailure { e ->
+                logger?.e {
+                    "[collector] Deserializer threw (${raw.length} chars). ${e.javaClass.simpleName}"
+                }
+            }
             .getOrNull()
 
     private suspend fun runDispatcher() {

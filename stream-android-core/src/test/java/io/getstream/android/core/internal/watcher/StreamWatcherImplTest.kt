@@ -25,10 +25,12 @@ import io.getstream.android.core.api.subscribe.StreamSubscription
 import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
 import io.getstream.android.core.api.watcher.StreamRewatchListener
 import io.getstream.android.core.api.watcher.StreamWatcher
+import io.getstream.android.core.testing.RecordingLogger
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import java.util.Collections
+import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -801,6 +803,51 @@ class StreamWatcherImplTest {
 
         assertEquals(1, callCount)
     }
+
+    @Test
+    fun `connection state changes do not log the connected user or the disconnect cause`() =
+        runTest {
+            val recordingLogger = RecordingLogger()
+            val recordingWatcher =
+                StreamWatcherImpl<String>(
+                    scope = scope,
+                    connectionState = connectionState,
+                    watched = watched,
+                    rewatchSubscriptions = rewatchSubscriptions,
+                    logger = recordingLogger,
+                )
+            val user =
+                StreamConnectedUser(
+                    createdAt = Date(0L),
+                    id = "user-1",
+                    language = "en",
+                    role = "user",
+                    updatedAt = Date(0L),
+                    teams = emptyList(),
+                    custom = mapOf("key" to "distinctive-custom-value"),
+                    name = "distinctive-user-name",
+                )
+            recordingWatcher.start()
+
+            // Nothing is watched, so both states take the plain "State:" log path.
+            connectionState.value = StreamConnectionState.Connected(user, "conn-1")
+            runBlocking { delay(100) }
+            connectionState.value =
+                StreamConnectionState.Disconnected(
+                    IllegalStateException("JSON input: distinctive-payload-fragment")
+                )
+            runBlocking { delay(100) }
+            recordingWatcher.stop()
+
+            val logged = recordingLogger.messages.toList()
+            assertTrue(logged.any { it.contains("State: Connected(userId=user-1)") })
+            assertTrue(
+                logged.any { it.contains("State: Disconnected(cause=IllegalStateException)") }
+            )
+            assertFalse(logged.any { it.contains("distinctive-custom-value") })
+            assertFalse(logged.any { it.contains("distinctive-user-name") })
+            assertFalse(logged.any { it.contains("distinctive-payload-fragment") })
+        }
 
     @Test
     fun `StreamRewatchListener can be called multiple times with different connectionIds`() =

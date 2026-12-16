@@ -94,13 +94,13 @@ internal open class StreamWebSocketImpl<T : StreamWebSocketListener>(
     }
 
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-        logger.v { "[onMessage] Socket message: $bytes" }
+        logger.v { "[onMessage] Socket message (${bytes.size} bytes)" }
         forEach { it.onMessage(bytes) }
         super.onMessage(webSocket, bytes)
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {
-        logger.v { "[onMessage] Socket message: $text" }
+        logger.v { "[onMessage] Socket message (${text.length} chars)" }
         forEach { it.onMessage(text) }
         super.onMessage(webSocket, text)
     }

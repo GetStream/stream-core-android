@@ -20,9 +20,13 @@ import io.getstream.android.core.api.model.exceptions.StreamEndpointErrorData
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.ResponseBody
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -66,5 +70,27 @@ class ResponseTest {
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is IllegalArgumentException)
         assertEquals("Parse error", result.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `toErrorData reads at most 1 MB of the error body`() {
+        val server = MockWebServer().apply { start() }
+        try {
+            server.enqueue(MockResponse().setResponseCode(500).setBody("x".repeat(3_000_000)))
+            val parsed = slot<String>()
+            val jsonSerialization = mockk<StreamJsonSerialization>()
+            every {
+                jsonSerialization.fromJson(capture(parsed), StreamEndpointErrorData::class.java)
+            } returns Result.failure(IllegalArgumentException("Parse error"))
+            val call =
+                OkHttpClient().newCall(okhttp3.Request.Builder().url(server.url("/")).build())
+
+            val result = call.execute().use { it.toErrorData(jsonSerialization) }
+
+            assertTrue(result.isFailure)
+            assertEquals(1_000_000, parsed.captured.length)
+        } finally {
+            server.shutdown()
+        }
     }
 }

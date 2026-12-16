@@ -24,6 +24,7 @@ import io.getstream.android.core.api.socket.StreamWebSocketFactory
 import io.getstream.android.core.api.socket.listeners.StreamWebSocketListener
 import io.getstream.android.core.api.subscribe.StreamSubscription
 import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
+import io.getstream.android.core.testing.RecordingLogger
 import io.mockk.CapturingSlot
 import io.mockk.MockKAnnotations
 import io.mockk.confirmVerified
@@ -37,6 +38,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okio.ByteString
+import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.*
 import org.junit.Before
@@ -283,6 +285,20 @@ class StreamWebSocketImplTest {
         val bytes = "hi".toByteArray().toByteString()
         impl.onMessage(mockk(relaxed = true), bytes)
         verify { listener.onMessage(bytes) }
+    }
+
+    @Test
+    fun `onMessage does not log the frame contents`() {
+        val recordingLogger = RecordingLogger()
+        val impl = StreamWebSocketImpl(recordingLogger, factory, subs)
+
+        impl.onMessage(mockk(relaxed = true), """{"text":"distinctive-payload-text"}""")
+        impl.onMessage(mockk(relaxed = true), "distinctive-payload-bytes".encodeUtf8())
+
+        assertEquals(2, recordingLogger.messages.size)
+        assertFalse(recordingLogger.messages.any { it.contains("distinctive-payload") })
+        // ByteString.toString() prints short payloads as text or hex
+        assertFalse(recordingLogger.messages.any { it.contains("[text=") || it.contains("[hex=") })
     }
 
     @Test

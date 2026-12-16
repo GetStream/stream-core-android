@@ -16,6 +16,7 @@
 
 package io.getstream.android.core.internal.observers
 
+import io.getstream.android.core.api.log.StreamLogger
 import io.getstream.android.core.api.model.connection.lifecycle.StreamLifecycleState
 import io.getstream.android.core.api.model.connection.network.StreamNetworkInfo
 import io.getstream.android.core.api.model.connection.network.StreamNetworkState
@@ -27,6 +28,7 @@ import io.getstream.android.core.api.subscribe.StreamSubscription
 import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
 import io.getstream.android.core.api.subscribe.StreamSubscriptionManager.Options
 import io.getstream.android.core.api.subscribe.StreamSubscriptionManager.Options.Retention
+import io.getstream.android.core.testing.RecordingLogger
 import io.getstream.android.core.testing.TestLogger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -86,6 +88,34 @@ class StreamNetworkAndLifecycleMonitorImplTest {
             ),
             events,
         )
+    }
+
+    @Test
+    fun `network connected log carries only the transports`() {
+        val recordingLogger = RecordingLogger()
+        val networkMonitor = FakeNetworkMonitor()
+        val monitor = createMonitor(networkMonitor = networkMonitor, logger = recordingLogger)
+        monitor.start().getOrThrow()
+        val snapshot =
+            StreamNetworkInfo.Snapshot(
+                transports = setOf(StreamNetworkInfo.Transport.WIFI),
+                link =
+                    StreamNetworkInfo.Link(
+                        interfaceName = "wlan-distinctive",
+                        addresses = listOf("192.0.2.77"),
+                        dnsServers = listOf("192.0.2.53"),
+                        domains = listOf("distinctive.example"),
+                        mtu = 1500,
+                        httpProxy = null,
+                    ),
+            )
+
+        networkMonitor.emitConnected(snapshot)
+
+        val logged = recordingLogger.messages.single { it.startsWith("Network connected") }
+        assertTrue(logged.contains("WIFI"))
+        assertFalse(logged.contains("192.0.2."))
+        assertFalse(logged.contains("distinctive"))
     }
 
     @Test
@@ -265,9 +295,10 @@ class StreamNetworkAndLifecycleMonitorImplTest {
     private fun createMonitor(
         networkMonitor: StreamNetworkMonitor = fakeNetworkMonitor,
         lifecycleMonitor: StreamLifecycleMonitor = fakeLifecycleMonitor,
+        logger: StreamLogger = TestLogger,
     ) =
         StreamNetworkAndLifeCycleMonitor(
-            logger = TestLogger,
+            logger = logger,
             lifecycleMonitor = lifecycleMonitor,
             networkMonitor = networkMonitor,
             mutableLifecycleState = lifecycleState,

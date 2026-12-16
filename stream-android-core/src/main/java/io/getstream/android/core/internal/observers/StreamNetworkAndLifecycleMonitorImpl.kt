@@ -68,7 +68,8 @@ internal class StreamNetworkAndLifecycleMonitorImpl(
     private val networkMonitorListener =
         object : StreamNetworkMonitorListener {
             override suspend fun onNetworkConnected(snapshot: StreamNetworkInfo.Snapshot?) {
-                logger.v { "Network connected: $snapshot" }
+                // Only the transports: the snapshot also carries SSID, addresses and DNS servers.
+                logger.v { "Network connected: transports=${snapshot?.transports}" }
                 val state = StreamNetworkState.Available(snapshot)
                 mutableNetworkState.update(state)
                 val lifecycleState = mutableLifecycleState.value

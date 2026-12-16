@@ -21,8 +21,11 @@ import io.getstream.android.core.api.model.exceptions.StreamEndpointErrorData
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
 import okhttp3.Response
 
+/** The most bytes of an error body that are read; a larger body is cut off and fails to parse. */
+private const val PEEK_ERROR_BYTES_MAX = 1_000_000L
+
 /**
- * Extracts the API error from the response body.
+ * Extracts the API error from the response body. At most 1 MB of the body is read.
  *
  * @param with The JSON parser to use for parsing the response body.
  * @return The API error, or a failure if the response body could not be parsed.
@@ -30,5 +33,5 @@ import okhttp3.Response
  */
 @StreamInternalApi
 public fun Response.toErrorData(with: StreamJsonSerialization): Result<StreamEndpointErrorData> =
-    runCatching { peekBody(Long.MAX_VALUE).string() }
+    runCatching { peekBody(PEEK_ERROR_BYTES_MAX).string() }
         .flatMap { with.fromJson(it, StreamEndpointErrorData::class.java) }

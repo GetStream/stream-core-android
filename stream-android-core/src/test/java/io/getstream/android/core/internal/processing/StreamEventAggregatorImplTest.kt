@@ -22,6 +22,7 @@ import io.getstream.android.core.api.log.StreamLogger
 import io.getstream.android.core.api.processing.StreamAggregatedEvent
 import io.getstream.android.core.api.processing.StreamEventAggregationPolicy
 import io.getstream.android.core.api.processing.StreamEventAggregator
+import io.getstream.android.core.testing.RecordingLogger
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -31,6 +32,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -923,6 +925,66 @@ class StreamEventAggregatorImplTest {
             "Expected fewer handler calls (${received.size}) than raw events ($totalEvents)",
             received.size < totalEvents,
         )
+
+        aggregator.stop()
+        scope.cancel()
+    }
+
+    @Test
+    fun `deserialization failures do not log the parser message`() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+        val recordingLogger = RecordingLogger()
+        val received = CopyOnWriteArrayList<Any>()
+        val failing = "FAIL distinctive-payload-fragment"
+        val throwing = "THROW distinctive-payload-fragment"
+        val aggregator =
+            StreamEventAggregator<TestEvent>(
+                scope = scope,
+                policy =
+                    StreamEventAggregationPolicy.from(
+                        typeExtractor = typeExtractor,
+                        deserializer = { raw ->
+                            val parserError =
+                                IllegalArgumentException(
+                                    "Unexpected JSON token at offset 3\nJSON input: $raw",
+                                    IllegalStateException("cause: $raw"),
+                                )
+                            when {
+                                raw.startsWith("FAIL") -> Result.failure(parserError)
+                                raw.startsWith("THROW") -> throw parserError
+                                else -> Result.success(TestEvent(raw))
+                            }
+                        },
+                        aggregationThreshold = 50,
+                        maxWindowMs = 200,
+                    ),
+            )
+        (aggregator as StreamEventAggregatorImpl<*>).logger = recordingLogger
+        aggregator.onEvent { received += it }
+        aggregator.start()
+
+        aggregator.offer(failing)
+        aggregator.offer(throwing)
+        aggregator.offer("type:ok good_event")
+        advanceTimeBy(500)
+        advanceUntilIdle()
+
+        assertEquals(1, received.size)
+        val logged = recordingLogger.messages
+        assertTrue(
+            logged.any {
+                it ==
+                    "[collector] Failed to deserialize event (${failing.length} chars). IllegalArgumentException"
+            }
+        )
+        assertTrue(
+            logged.any {
+                it ==
+                    "[collector] Deserializer threw (${throwing.length} chars). IllegalArgumentException"
+            }
+        )
+        assertFalse(logged.any { it.contains("distinctive-payload-fragment") })
+        assertFalse(logged.any { it.contains("JSON input") })
 
         aggregator.stop()
         scope.cancel()
