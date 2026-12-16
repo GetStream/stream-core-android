@@ -40,7 +40,7 @@ internal class StreamRequestScope(private val baseUrl: HttpUrl, private val logg
         const val MAX_REPORTED_ORIGINS = 32
     }
 
-    private val reportedOrigins = ConcurrentHashMap.newKeySet<String>()
+    private val reportedOrigins = ConcurrentHashMap<String, Unit>()
 
     /** Whether [url] is in scope. Reports the origin of an out-of-scope URL the first time. */
     fun covers(url: HttpUrl): Boolean {
@@ -48,7 +48,10 @@ internal class StreamRequestScope(private val baseUrl: HttpUrl, private val logg
             return true
         }
         val origin = url.origin()
-        if (reportedOrigins.size < MAX_REPORTED_ORIGINS && reportedOrigins.add(origin)) {
+        if (
+            reportedOrigins.size < MAX_REPORTED_ORIGINS &&
+                reportedOrigins.putIfAbsent(origin, Unit) == null
+        ) {
             logger.w {
                 "Stream interceptors skipped for $origin: " +
                     "it is not the base URL origin ${baseUrl.origin()}"
