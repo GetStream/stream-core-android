@@ -49,6 +49,9 @@ import io.getstream.android.core.api.socket.monitor.StreamHealthMonitor
 import io.getstream.android.core.api.subscribe.StreamObservable
 import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
 import io.getstream.android.core.internal.client.StreamClientImpl
+import io.getstream.android.core.internal.http.interceptor.StreamRequestScope
+import io.getstream.android.core.internal.http.interceptor.scopedTo
+import io.getstream.android.core.internal.http.interceptor.toScopeUrl
 import io.getstream.android.core.internal.observers.StreamNetworkAndLifeCycleMonitor
 import io.getstream.android.core.internal.serialization.StreamCompositeEventSerializationImpl
 import io.getstream.android.core.internal.serialization.StreamCompositeJsonSerialization
@@ -179,7 +182,10 @@ public interface StreamClient : StreamObservable<StreamClientListener> {
  *         healthCheckIntervalMs = 30_000,
  *     ),
  *     serializationConfig = StreamClientSerializationConfig.default(feedsEventSerializer),
- *     httpConfig = StreamHttpConfig(httpBuilder),
+ *     httpConfig = StreamHttpConfig(
+ *         httpBuilder = httpBuilder,
+ *         baseUrl = StreamHttpUrl.fromString("https://feeds.stream-io-api.com"),
+ *     ),
  *     components = StreamComponentProvider(
  *         logProvider = myLogProvider,
  *         singleFlight = singleFlight,
@@ -198,6 +204,8 @@ public interface StreamClient : StreamObservable<StreamClientListener> {
  * @param httpConfig Optional HTTP client customization (OkHttp builder, interceptors).
  * @param components Optional component overrides for DI. Defaults to
  *   [StreamComponentProvider()][StreamComponentProvider] (all defaults).
+ * @throws IllegalArgumentException If [httpConfig] has a base URL that is not a valid HTTP or HTTPS
+ *   URL, even when automatic interceptors are disabled.
  */
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 @SuppressLint("ExposeAsStateFlow")
@@ -327,6 +335,9 @@ internal fun createStreamClientInternal(
     lifecycleMonitor: StreamLifecycleMonitor? = null,
     connectionRecoveryEvaluator: StreamConnectionRecoveryEvaluator? = null,
 ): StreamClient {
+    // Parsed before anything is created, so a rejected base URL leaves nothing behind.
+    val scopeUrl = httpConfig?.baseUrl?.toScopeUrl()
+
     val resolvedNetworkMonitor =
         networkMonitor
             ?: StreamNetworkMonitor(
@@ -384,19 +395,32 @@ internal fun createStreamClientInternal(
 
     httpConfig?.apply {
         if (automaticInterceptors) {
+            // With a base URL, the automatic interceptors only act on requests to its origin.
+            val requestScope =
+                scopeUrl?.let { StreamRequestScope(it, logProvider.taggedLogger("SCHttpScope")) }
             httpBuilder.apply {
-                addInterceptor(StreamOkHttpInterceptors.clientInfo(socketConfig.clientInfoHeader))
-                addInterceptor(StreamOkHttpInterceptors.apiKey(socketConfig.apiKey))
-                addInterceptor(StreamOkHttpInterceptors.connectionId(connectionIdHolder))
+                addInterceptor(
+                    StreamOkHttpInterceptors.clientInfo(socketConfig.clientInfoHeader)
+                        .scopedTo(requestScope)
+                )
+                addInterceptor(
+                    StreamOkHttpInterceptors.apiKey(socketConfig.apiKey).scopedTo(requestScope)
+                )
+                addInterceptor(
+                    StreamOkHttpInterceptors.connectionId(connectionIdHolder).scopedTo(requestScope)
+                )
                 // The error interceptor must wrap the auth interceptor: auth needs to see the raw
                 // token-error response to refresh and retry before it is turned into an exception.
-                addInterceptor(StreamOkHttpInterceptors.error(compositeSerialization))
+                addInterceptor(
+                    StreamOkHttpInterceptors.error(compositeSerialization).scopedTo(requestScope)
+                )
                 addInterceptor(
                     StreamOkHttpInterceptors.auth(
-                        socketConfig.authType,
-                        tokenManager,
-                        compositeSerialization,
-                    )
+                            socketConfig.authType,
+                            tokenManager,
+                            compositeSerialization,
+                        )
+                        .scopedTo(requestScope)
                 )
             }
         }

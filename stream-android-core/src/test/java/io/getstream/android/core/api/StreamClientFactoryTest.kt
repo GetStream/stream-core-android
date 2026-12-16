@@ -33,6 +33,7 @@ import io.getstream.android.core.api.model.connection.StreamConnectionState
 import io.getstream.android.core.api.model.exceptions.StreamEndpointException
 import io.getstream.android.core.api.model.value.StreamApiKey
 import io.getstream.android.core.api.model.value.StreamHttpClientInfoHeader
+import io.getstream.android.core.api.model.value.StreamHttpUrl
 import io.getstream.android.core.api.model.value.StreamToken
 import io.getstream.android.core.api.model.value.StreamUserId
 import io.getstream.android.core.api.model.value.StreamWsUrl
@@ -54,6 +55,7 @@ import io.getstream.android.core.internal.http.interceptor.StreamAuthInterceptor
 import io.getstream.android.core.internal.http.interceptor.StreamClientInfoInterceptor
 import io.getstream.android.core.internal.http.interceptor.StreamConnectionIdInterceptor
 import io.getstream.android.core.internal.http.interceptor.StreamEndpointErrorInterceptor
+import io.getstream.android.core.internal.http.interceptor.StreamScopedInterceptor
 import io.getstream.android.core.internal.serialization.StreamCompositeEventSerializationImpl
 import io.getstream.android.core.internal.socket.StreamSocketSession
 import io.getstream.android.core.internal.socket.StreamWebSocketImpl
@@ -72,10 +74,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -469,10 +474,10 @@ internal class StreamClientFactoryTest {
         val deps = base.copy(tokenManager = tokenManager)
         every { deps.connectionIdHolder.getConnectionId() } returns Result.success(null)
         val builder = OkHttpClient.Builder()
-        buildClient(deps, StreamHttpConfig(httpBuilder = builder, automaticInterceptors = true))
 
         val server = MockWebServer().apply { start() }
         try {
+            buildClient(deps, scopedConfig(builder, server))
             block(server, builder.build(), providerCalls)
         } finally {
             server.shutdown()
@@ -483,7 +488,13 @@ internal class StreamClientFactoryTest {
     private fun errorBody(code: Int): String =
         """{"code":$code,"message":"error $code","StatusCode":400,"duration":"1ms"}"""
 
-    /** Builds the OkHttp client exactly as the [StreamClient] factory wires it. */
+    private fun scopedConfig(builder: OkHttpClient.Builder, server: MockWebServer) =
+        StreamHttpConfig(httpBuilder = builder, baseUrl = StreamHttpUrl(server.url("/").toString()))
+
+    /**
+     * Builds the OkHttp client exactly as the [StreamClient] factory wires it, with the server as
+     * the base URL.
+     */
     private fun withAutomaticChain(block: (MockWebServer, OkHttpClient, Dependencies) -> Unit) {
         val builder = OkHttpClient.Builder()
         val deps = createDependencies()
@@ -492,13 +503,197 @@ internal class StreamClientFactoryTest {
             Result.success(StreamToken.fromString("t1"))
         every { deps.tokenManager.invalidate() } returns Result.success(Unit)
         coEvery { deps.tokenManager.refresh() } returns Result.success(StreamToken.fromString("t2"))
-        buildClient(deps, StreamHttpConfig(httpBuilder = builder, automaticInterceptors = true))
 
         val server = MockWebServer().apply { start() }
         try {
+            buildClient(deps, scopedConfig(builder, server))
             block(server, builder.build(), deps)
         } finally {
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun `automatic interceptors send credentials to the base url`() {
+        withScopedChain { baseServer, _, http, _ ->
+            baseServer.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+            http.newCall(Request.Builder().url(baseServer.url("/v1/ping")).build()).execute().use {
+                assertTrue(it.isSuccessful)
+            }
+
+            val recorded = baseServer.takeRequest()
+            assertEquals("t1", recorded.getHeader("Authorization"))
+            assertEquals("jwt", recorded.getHeader("stream-auth-type"))
+            assertEquals("key123", recorded.requestUrl!!.queryParameter("api_key"))
+            assertEquals("conn-1", recorded.requestUrl!!.queryParameter("connection_id"))
+            assertNotNull(recorded.getHeader("X-Stream-Client"))
+        }
+    }
+
+    @Test
+    fun `automatic interceptors keep credentials away from other origins`() {
+        withScopedChain { _, otherServer, http, deps ->
+            otherServer.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+            http
+                .newCall(Request.Builder().url(otherServer.url("/image.png")).build())
+                .execute()
+                .use { assertTrue(it.isSuccessful) }
+
+            val recorded = otherServer.takeRequest()
+            assertEquals("/image.png", recorded.path)
+            assertNull(recorded.getHeader("Authorization"))
+            assertNull(recorded.getHeader("stream-auth-type"))
+            assertNull(recorded.getHeader("X-Stream-Client"))
+            coVerify(exactly = 0) { deps.tokenManager.loadIfAbsent() }
+        }
+    }
+
+    @Test
+    fun `automatic interceptors leave a token error from another origin alone`() {
+        withScopedChain { _, otherServer, http, deps ->
+            otherServer.enqueue(MockResponse().setResponseCode(401).setBody(errorBody(code = 40)))
+
+            http
+                .newCall(Request.Builder().url(otherServer.url("/image.png")).build())
+                .execute()
+                .use { response ->
+                    assertEquals(401, response.code)
+                    assertEquals(errorBody(code = 40), response.body?.string())
+                }
+
+            assertEquals(1, otherServer.requestCount)
+            val recorded = otherServer.takeRequest()
+            assertEquals("/image.png", recorded.path)
+            assertNull(recorded.getHeader("Authorization"))
+            assertNull(recorded.getHeader("X-Stream-Client"))
+            coVerify(exactly = 0) { deps.tokenManager.loadIfAbsent() }
+            verify(exactly = 0) { deps.tokenManager.invalidate() }
+            coVerify(exactly = 0) { deps.tokenManager.refresh() }
+        }
+    }
+
+    @Test
+    fun `new config constructor wraps all five automatic interceptors`() {
+        val builder = OkHttpClient.Builder()
+
+        createClient(
+            StreamHttpConfig(
+                httpBuilder = builder,
+                baseUrl = StreamHttpUrl("https://chat.stream-io-api.com"),
+            )
+        )
+
+        assertEquals(5, builder.interceptors().size)
+        assertTrue(builder.interceptors().all { it is StreamScopedInterceptor })
+    }
+
+    @Test
+    fun `deprecated config constructor keeps sending credentials to every origin`() {
+        val unscoped: (OkHttpClient.Builder, MockWebServer) -> StreamHttpConfig = { builder, _ ->
+            @Suppress("DEPRECATION") StreamHttpConfig(builder)
+        }
+        withScopedChain(unscoped) { baseServer, otherServer, http, _ ->
+            listOf(baseServer, otherServer).forEach { server ->
+                server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+                http.newCall(Request.Builder().url(server.url("/v1/ping")).build()).execute().use {
+                    assertTrue(it.isSuccessful)
+                }
+
+                val recorded = server.takeRequest()
+                assertEquals("t1", recorded.getHeader("Authorization"))
+                assertEquals("key123", recorded.requestUrl!!.queryParameter("api_key"))
+                assertEquals("conn-1", recorded.requestUrl!!.queryParameter("connection_id"))
+                assertNotNull(recorded.getHeader("X-Stream-Client"))
+            }
+        }
+    }
+
+    @Test
+    fun `deprecated config constructor still turns an error from any origin into an exception`() {
+        val unscoped: (OkHttpClient.Builder, MockWebServer) -> StreamHttpConfig = { builder, _ ->
+            @Suppress("DEPRECATION") StreamHttpConfig(builder)
+        }
+        withScopedChain(unscoped) { _, otherServer, http, _ ->
+            otherServer.enqueue(MockResponse().setResponseCode(400).setBody(errorBody(code = 4)))
+
+            val error =
+                assertFailsWith<StreamEndpointException> {
+                    http
+                        .newCall(Request.Builder().url(otherServer.url("/v1/ping")).build())
+                        .execute()
+                }
+
+            assertEquals(4, error.apiError?.code)
+        }
+    }
+
+    @Test
+    fun `StreamClient factory rejects an invalid base url`() {
+        val httpConfig =
+            StreamHttpConfig(
+                httpBuilder = OkHttpClient.Builder(),
+                baseUrl = StreamHttpUrl("not a url"),
+            )
+
+        val error = assertFailsWith<IllegalArgumentException> { createClient(httpConfig) }
+        assertTrue(error.message!!.contains("not a url"))
+    }
+
+    @Test
+    fun `an invalid base url leaves no child job on the caller scope`() {
+        val parent = testScope.coroutineContext[Job]!!
+        val httpConfig =
+            StreamHttpConfig(
+                httpBuilder = OkHttpClient.Builder(),
+                baseUrl = StreamHttpUrl("not a url"),
+            )
+
+        assertFailsWith<IllegalArgumentException> { createClient(httpConfig) }
+
+        assertEquals(0, parent.children.count())
+    }
+
+    @Test
+    fun `StreamClient factory rejects an invalid base url without automatic interceptors`() {
+        val httpConfig =
+            StreamHttpConfig(
+                httpBuilder = OkHttpClient.Builder(),
+                automaticInterceptors = false,
+                baseUrl = StreamHttpUrl("wss://chat.stream-io-api.com"),
+            )
+
+        assertFailsWith<IllegalArgumentException> { createClient(httpConfig) }
+    }
+
+    /**
+     * Like [withAutomaticChain], with two servers: by default the base URL is the first one, and
+     * the second is another origin (same host, different port).
+     */
+    private fun withScopedChain(
+        config: (OkHttpClient.Builder, MockWebServer) -> StreamHttpConfig = { builder, baseServer ->
+            StreamHttpConfig(
+                httpBuilder = builder,
+                baseUrl = StreamHttpUrl(baseServer.url("/").toString()),
+            )
+        },
+        block: (MockWebServer, MockWebServer, OkHttpClient, Dependencies) -> Unit,
+    ) {
+        val baseServer = MockWebServer().apply { start() }
+        val otherServer = MockWebServer().apply { start() }
+        try {
+            val builder = OkHttpClient.Builder()
+            val deps = createDependencies()
+            every { deps.connectionIdHolder.getConnectionId() } returns Result.success("conn-1")
+            coEvery { deps.tokenManager.loadIfAbsent() } returns
+                Result.success(StreamToken.fromString("t1"))
+            buildClient(deps, config(builder, baseServer))
+            block(baseServer, otherServer, builder.build(), deps)
+        } finally {
+            baseServer.shutdown()
+            otherServer.shutdown()
         }
     }
 

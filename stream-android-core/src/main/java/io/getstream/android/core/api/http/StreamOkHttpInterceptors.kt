@@ -18,8 +18,10 @@ package io.getstream.android.core.api.http
 
 import io.getstream.android.core.annotations.StreamInternalApi
 import io.getstream.android.core.api.authentication.StreamTokenManager
+import io.getstream.android.core.api.log.StreamLogger
 import io.getstream.android.core.api.model.value.StreamApiKey
 import io.getstream.android.core.api.model.value.StreamHttpClientInfoHeader
+import io.getstream.android.core.api.model.value.StreamHttpUrl
 import io.getstream.android.core.api.serialization.StreamJsonSerialization
 import io.getstream.android.core.api.socket.StreamConnectionIdHolder
 import io.getstream.android.core.internal.http.interceptor.StreamApiKeyInterceptor
@@ -27,6 +29,9 @@ import io.getstream.android.core.internal.http.interceptor.StreamAuthInterceptor
 import io.getstream.android.core.internal.http.interceptor.StreamClientInfoInterceptor
 import io.getstream.android.core.internal.http.interceptor.StreamConnectionIdInterceptor
 import io.getstream.android.core.internal.http.interceptor.StreamEndpointErrorInterceptor
+import io.getstream.android.core.internal.http.interceptor.StreamRequestScope
+import io.getstream.android.core.internal.http.interceptor.scopedTo
+import io.getstream.android.core.internal.http.interceptor.toScopeUrl
 import okhttp3.Interceptor
 
 /**
@@ -88,4 +93,24 @@ public object StreamOkHttpInterceptors {
      */
     public fun error(jsonParser: StreamJsonSerialization): Interceptor =
         StreamEndpointErrorInterceptor(jsonParser)
+
+    /**
+     * Limits an interceptor to requests for [baseUrl].
+     *
+     * Requests to any other scheme, host or port pass through untouched and never reach
+     * [interceptor], so what it attaches (token, API key, connection ID, client details) is not
+     * sent to other hosts served by the same HTTP client. The first skip of each distinct origin is
+     * logged as a warning.
+     *
+     * @param interceptor The interceptor to scope.
+     * @param baseUrl The base URL of the Stream HTTP API.
+     * @param logger Receives the warning for a skipped origin.
+     * @return An OkHttp interceptor.
+     * @throws IllegalArgumentException If [baseUrl] is not a valid `http` or `https` URL.
+     */
+    public fun scoped(
+        interceptor: Interceptor,
+        baseUrl: StreamHttpUrl,
+        logger: StreamLogger,
+    ): Interceptor = interceptor.scopedTo(StreamRequestScope(baseUrl.toScopeUrl(), logger))
 }
