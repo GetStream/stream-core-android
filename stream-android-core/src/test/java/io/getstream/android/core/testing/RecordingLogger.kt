@@ -18,11 +18,14 @@ package io.getstream.android.core.testing
 
 import io.getstream.android.core.api.log.StreamLogger
 
-/** Records every logged message, including the throwable's text, so tests can inspect it. */
+/**
+ * Records every logged message, including the throwable's text and its cause chain, so tests can
+ * inspect it.
+ */
 internal class RecordingLogger : StreamLogger {
     val messages = mutableListOf<String>()
 
     override fun log(level: StreamLogger.LogLevel, throwable: Throwable?, message: () -> String) {
-        messages += listOfNotNull(message(), throwable?.toString()).joinToString(" ")
+        messages += listOfNotNull(message(), throwable?.stackTraceToString()).joinToString(" ")
     }
 }

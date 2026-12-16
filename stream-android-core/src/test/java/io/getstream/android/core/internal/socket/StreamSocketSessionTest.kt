@@ -22,6 +22,7 @@ import io.getstream.android.core.api.log.StreamLogger
 import io.getstream.android.core.api.model.config.StreamSocketConfig
 import io.getstream.android.core.api.model.connection.StreamConnectionState
 import io.getstream.android.core.api.model.event.StreamClientWsEvent
+import io.getstream.android.core.api.model.exceptions.StreamClientException
 import io.getstream.android.core.api.model.exceptions.StreamEndpointErrorData
 import io.getstream.android.core.api.model.exceptions.StreamEndpointException
 import io.getstream.android.core.api.model.value.StreamWsUrl
@@ -61,6 +62,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -1707,5 +1710,139 @@ class StreamSocketSessionTest {
         assertFalse(logged.any { it.contains("distinctive-payload-text") })
         assertFalse(logged.any { it.contains("distinctive-connected-event") })
         assertFalse(logged.any { it.contains("distinctive-individual-event") })
+    }
+
+    @Test
+    fun `handshake deserialization failure keeps the parser message out of logs and state`() =
+        runTest {
+            val recordingLogger = RecordingLogger()
+            val session = sessionWith(recordingLogger)
+            val states = mutableListOf<StreamConnectionState>()
+            every { subs.forEach(any()) } answers
+                {
+                    val block = firstArg<(StreamClientListener) -> Unit>()
+                    val l = mockk<StreamClientListener>(relaxed = true)
+                    every { l.onState(any()) } answers
+                        {
+                            states += firstArg<StreamConnectionState>()
+                        }
+                    block(l)
+                    Result.success(Unit)
+                }
+            every { socket.subscribe(any<StreamWebSocketListener>()) } returns
+                Result.success(mockk(relaxed = true))
+            var hsListener: StreamWebSocketListener? = null
+            every { socket.subscribe(any<StreamWebSocketListener>(), any()) } answers
+                {
+                    hsListener = firstArg()
+                    Result.success(mockk(relaxed = true))
+                }
+            val badJson = """{"type":"connection.ok","me":"distinctive-payload-fragment"}"""
+            val parserError =
+                IllegalArgumentException(
+                    "Unexpected JSON token at offset 31\nJSON input: $badJson",
+                    IllegalStateException("cause: $badJson"),
+                )
+            every { parser.deserialize(badJson) } returns Result.failure(parserError)
+            every { socket.open(config) } answers
+                {
+                    hsListener!!.onMessage(badJson)
+                    Result.success(Unit)
+                }
+
+            val res = session.connect(ConnectUserData(userId = "user-123", token = "tok"))
+
+            val expectedMessage =
+                "Failed to deserialize socket message (${badJson.length} chars). IllegalArgumentException"
+            val error = res.exceptionOrNull()
+            assertTrue(error is StreamClientException)
+            assertEquals(expectedMessage, error!!.message)
+            assertNull(error.cause)
+            val disconnected = states.filterIsInstance<StreamConnectionState.Disconnected>()
+            assertEquals(1, disconnected.size)
+            assertSame(error, disconnected.single().cause)
+
+            val logged = recordingLogger.messages
+            assertTrue(logged.any { it == "[onMessage] $expectedMessage" })
+            assertTrue(logged.any { it.startsWith("[failure] Connection failed.") })
+            assertTrue(logged.any { it.startsWith("[connect] Failed to connect.") })
+            assertTrue(
+                logged.any {
+                    it == "[notifyState] Notifying state: Disconnected(cause=StreamClientException)"
+                }
+            )
+            assertFalse(logged.any { it.contains("distinctive-payload-fragment") })
+            assertFalse(logged.any { it.contains("JSON input") })
+        }
+
+    @Test
+    fun `state notifications do not log the connected user or the disconnect cause`() = runTest {
+        val recordingLogger = RecordingLogger()
+        val session = sessionWith(recordingLogger)
+        // Failing notifications also exercise the error log line of notifyState.
+        every { subs.forEach(any()) } returns Result.failure(RuntimeException("listener boom"))
+        every { socket.subscribe(any<StreamWebSocketListener>()) } returns
+            Result.success(mockk(relaxed = true))
+        var hsListener: StreamWebSocketListener? = null
+        every { socket.subscribe(any<StreamWebSocketListener>(), any()) } answers
+            {
+                hsListener = firstArg()
+                Result.success(mockk(relaxed = true))
+            }
+        val connectedEvent =
+            mockk<StreamClientConnectedEvent>(relaxed = true).also {
+                every { it.connectionId } returns "conn-xyz"
+                every { it.me.id } returns "user-123"
+                every { it.me.name } returns "distinctive-user-name"
+                every { it.me.image } returns "https://example.test/distinctive-image.png"
+                every { it.me.custom } returns mapOf("key" to "distinctive-custom-value")
+                every { it.me.teams } returns listOf("distinctive-team")
+                every { it.me.blockedUserIds } returns listOf("distinctive-blocked-user")
+            }
+        every { parser.deserialize("OK") } returns
+            Result.success(StreamCompositeSerializationEvent.internal(connectedEvent))
+        every { socket.open(config) } answers
+            {
+                hsListener!!.onOpen(
+                    Response.Builder()
+                        .request(Request.Builder().url("https://example.test").build())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(101)
+                        .message("Switching Protocols")
+                        .build()
+                )
+                hsListener!!.onMessage("OK")
+                Result.success(Unit)
+            }
+        every { parser.serialize(any()) } returns Result.success("{}")
+        every { socket.send(any<String>()) } returns Result.success("Unit")
+
+        val res = session.connect(ConnectUserData(userId = "user-123", token = "tok"))
+        assertEquals("distinctive-user-name", res.getOrThrow().connectedUser.name)
+        session.disconnect(IllegalStateException("JSON input: distinctive-payload-fragment"))
+
+        val logged = recordingLogger.messages
+        listOf(
+                "Opening(userId=user-123)",
+                "Authenticating(userId=user-123)",
+                "Connected(userId=user-123)",
+                "Disconnected(cause=IllegalStateException)",
+            )
+            .forEach { state ->
+                assertTrue(logged.any { it == "[notifyState] Notifying state: $state" })
+                assertTrue(
+                    logged.any { it.startsWith("[notifyState] Failed to notify state=$state. ") }
+                )
+            }
+        val notifyLines = logged.filter { it.startsWith("[notifyState]") }
+        assertFalse(notifyLines.any { it.contains("distinctive") })
+        listOf(
+                "distinctive-user-name",
+                "distinctive-image",
+                "distinctive-custom-value",
+                "distinctive-team",
+                "distinctive-blocked-user",
+            )
+            .forEach { marker -> assertFalse(logged.any { it.contains(marker) }) }
     }
 }

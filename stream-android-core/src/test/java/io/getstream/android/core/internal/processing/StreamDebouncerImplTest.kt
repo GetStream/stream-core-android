@@ -19,12 +19,14 @@
 package io.getstream.android.core.internal.processing
 
 import io.getstream.android.core.api.processing.StreamDebouncer
+import io.getstream.android.core.testing.RecordingLogger
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -206,5 +208,26 @@ class StreamDebouncerImplTest {
         advanceTimeBy(200)
         advanceUntilIdle()
         // No crash, no delivery — default no-op callback
+    }
+
+    @Test
+    fun `delivering a settled value does not log the value`() = runTest {
+        val recordingLogger = RecordingLogger()
+        val delivered = mutableListOf<String>()
+        val debouncer =
+            StreamDebouncerImpl<String>(
+                scope = backgroundScope,
+                logger = recordingLogger,
+                delayMs = 100,
+            )
+        debouncer.onValue { delivered.add(it) }
+
+        debouncer.submit("distinctive-ssid")
+        advanceTimeBy(101)
+        advanceUntilIdle()
+
+        assertEquals(listOf("distinctive-ssid"), delivered)
+        assertTrue(recordingLogger.messages.any { it.contains("[debounce] Delivering") })
+        assertFalse(recordingLogger.messages.any { it.contains("distinctive-ssid") })
     }
 }
