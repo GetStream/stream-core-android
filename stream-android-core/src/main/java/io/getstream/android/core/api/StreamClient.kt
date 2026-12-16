@@ -204,6 +204,8 @@ public interface StreamClient : StreamObservable<StreamClientListener> {
  * @param httpConfig Optional HTTP client customization (OkHttp builder, interceptors).
  * @param components Optional component overrides for DI. Defaults to
  *   [StreamComponentProvider()][StreamComponentProvider] (all defaults).
+ * @throws IllegalArgumentException If [httpConfig] has a base URL that is not a valid HTTP or HTTPS
+ *   URL, even when automatic interceptors are disabled.
  */
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 @SuppressLint("ExposeAsStateFlow")

@@ -474,10 +474,10 @@ internal class StreamClientFactoryTest {
         val deps = base.copy(tokenManager = tokenManager)
         every { deps.connectionIdHolder.getConnectionId() } returns Result.success(null)
         val builder = OkHttpClient.Builder()
-        buildClient(deps, StreamHttpConfig(httpBuilder = builder, automaticInterceptors = true))
 
         val server = MockWebServer().apply { start() }
         try {
+            buildClient(deps, scopedConfig(builder, server))
             block(server, builder.build(), providerCalls)
         } finally {
             server.shutdown()
@@ -488,7 +488,13 @@ internal class StreamClientFactoryTest {
     private fun errorBody(code: Int): String =
         """{"code":$code,"message":"error $code","StatusCode":400,"duration":"1ms"}"""
 
-    /** Builds the OkHttp client exactly as the [StreamClient] factory wires it. */
+    private fun scopedConfig(builder: OkHttpClient.Builder, server: MockWebServer) =
+        StreamHttpConfig(httpBuilder = builder, baseUrl = StreamHttpUrl(server.url("/").toString()))
+
+    /**
+     * Builds the OkHttp client exactly as the [StreamClient] factory wires it, with the server as
+     * the base URL.
+     */
     private fun withAutomaticChain(block: (MockWebServer, OkHttpClient, Dependencies) -> Unit) {
         val builder = OkHttpClient.Builder()
         val deps = createDependencies()
@@ -497,10 +503,10 @@ internal class StreamClientFactoryTest {
             Result.success(StreamToken.fromString("t1"))
         every { deps.tokenManager.invalidate() } returns Result.success(Unit)
         coEvery { deps.tokenManager.refresh() } returns Result.success(StreamToken.fromString("t2"))
-        buildClient(deps, StreamHttpConfig(httpBuilder = builder, automaticInterceptors = true))
 
         val server = MockWebServer().apply { start() }
         try {
+            buildClient(deps, scopedConfig(builder, server))
             block(server, builder.build(), deps)
         } finally {
             server.shutdown()
