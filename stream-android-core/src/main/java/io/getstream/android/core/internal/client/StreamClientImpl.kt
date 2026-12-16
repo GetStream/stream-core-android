@@ -39,6 +39,7 @@ import io.getstream.android.core.api.utils.flatMap
 import io.getstream.android.core.api.utils.onTokenError
 import io.getstream.android.core.api.utils.runCatchingCancellable
 import io.getstream.android.core.api.utils.update
+import io.getstream.android.core.internal.log.toLogString
 import io.getstream.android.core.internal.observers.StreamNetworkAndLifeCycleMonitor
 import io.getstream.android.core.internal.observers.StreamNetworkAndLifecycleMonitorListener
 import io.getstream.android.core.internal.socket.StreamSocketSession
@@ -94,7 +95,7 @@ internal class StreamClientImpl<T>(
                 val clientListener =
                     object : StreamClientListener {
                         override fun onState(state: StreamConnectionState) {
-                            logger.v { "[client#onState]: $state" }
+                            logger.v { "[client#onState]: ${state.toLogString()}" }
                             mutableConnectionState.update(state)
                             if (state is StreamConnectionState.Connected) {
                                 evaluateRecoveryOnConnected()
@@ -151,7 +152,7 @@ internal class StreamClientImpl<T>(
                 .flatMap { token -> connectSocketSession(token) }
                 .fold(
                     onSuccess = { connected ->
-                        logger.d { "Connected to socket: $connected" }
+                        logger.d { "Connected to socket: ${connected.toLogString()}" }
                         mutableConnectionState.update(connected)
                         evaluateRecoveryOnConnected()
                         connectionIdHolder.setConnectionId(connected.connectionId).map {

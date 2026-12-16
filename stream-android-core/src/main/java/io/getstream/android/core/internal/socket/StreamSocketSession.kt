@@ -35,6 +35,7 @@ import io.getstream.android.core.api.socket.monitor.StreamHealthMonitor
 import io.getstream.android.core.api.subscribe.StreamSubscription
 import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
 import io.getstream.android.core.api.utils.toErrorData
+import io.getstream.android.core.internal.log.toLogString
 import io.getstream.android.core.internal.model.StreamConnectUserDetailsRequest
 import io.getstream.android.core.internal.model.authentication.StreamWSAuthMessageRequest
 import io.getstream.android.core.internal.model.events.StreamClientConnectedEvent
@@ -72,11 +73,13 @@ internal class StreamSocketSession<T>(
     private val cleaned = AtomicBoolean(false)
 
     private fun notifyState(state: StreamConnectionState): Result<Unit> {
-        logger.d { "[notifyState] Notifying state: $state" }
+        logger.d { "[notifyState] Notifying state: ${state.toLogString()}" }
         return subscriptionManager
             .forEach { it.onState(state) }
             .onFailure { e ->
-                logger.e(e) { "[notifyState] Failed to notify state=$state. ${e.message}" }
+                logger.e(e) {
+                    "[notifyState] Failed to notify state=${state.toLogString()}. ${e.message}"
+                }
             }
     }
 

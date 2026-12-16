@@ -25,6 +25,7 @@ import io.getstream.android.core.api.model.connection.network.StreamNetworkState
 import io.getstream.android.core.api.model.connection.recovery.Recovery
 import io.getstream.android.core.api.processing.StreamSingleFlightProcessor
 import io.getstream.android.core.api.recovery.StreamConnectionRecoveryEvaluator
+import io.getstream.android.core.internal.log.toLogString
 
 internal class StreamConnectionRecoveryEvaluatorImpl(
     private val logger: StreamLogger,
@@ -48,7 +49,7 @@ internal class StreamConnectionRecoveryEvaluatorImpl(
     ): Result<Recovery?> =
         singleFlightProcessor.run(evaluateKey) {
             logger.v {
-                "[evaluate] connectionState=$connectionState, lifecycleState=$lifecycleState, networkState=$networkState"
+                "[evaluate] connectionState=${connectionState.toLogString()}, lifecycleState=$lifecycleState, networkState=${networkState.javaClass.simpleName}"
             }
 
             val isConnected = connectionState is StreamConnectionState.Connected

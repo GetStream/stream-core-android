@@ -24,6 +24,7 @@ import io.getstream.android.core.api.subscribe.StreamSubscriptionManager
 import io.getstream.android.core.api.utils.runCatchingCancellable
 import io.getstream.android.core.api.watcher.StreamRewatchListener
 import io.getstream.android.core.api.watcher.StreamWatcher
+import io.getstream.android.core.internal.log.toLogString
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentMap
 import kotlinx.coroutines.CoroutineScope
@@ -98,7 +99,9 @@ internal class StreamWatcherImpl<T>(
                 }
             }
         } else {
-            logger.v { "[handleConnectionStateChange] State: $state, items count: ${watched.size}" }
+            logger.v {
+                "[handleConnectionStateChange] State: ${state.toLogString()}, items count: ${watched.size}"
+            }
         }
     }
 
