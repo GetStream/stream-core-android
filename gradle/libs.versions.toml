@@ -25,7 +25,7 @@ kotlinxSerialization = "1.9.0"
 robolectric = "4.15.1"
 detekt = "1.23.8"
 binaryCompatibilityValidator = "0.16.3"
-streamConventions = "1.1.2"
+streamConventions = "1.11.0"
 annotationJvm = "1.9.1"
 
 [libraries]
